@@ -232,7 +232,7 @@ after CAF's own and before yours:
 ```text
 The tools framewright gives you have changed since this conversation began. The definitions of them you were shown earlier in this conversation are out of date: use the ones below instead, even where they disagree with what you saw before, and don't tell the user something is unavailable because an earlier definition lacked it.
 
-<tool name="mcp__caf__trim_clip">{"description":"Trims a clip to a length in seconds, or to a marker.","inputSchema":{…},"title":"Trim a clip"}</tool>
+<tool name="mcp__caf__trim_clip">{"title":"Trim a clip","description":"Trims a clip to a length in seconds, or to a marker.","inputSchema":{…}}</tool>
 
 These tools are no longer available, so don't call them: mcp__caf__render.
 ```
@@ -253,7 +253,7 @@ These tools are no longer available, so don't call them: mcp__caf__render.
 - **A new session** is shown the tools as they are, and gets no note: a
   new chat, or one whose session was lost, stuck or couldn't be carried on.
   What CAF keeps starts again from what that session is shown.
-- **At most 32 KB:** tools are given whole, in order, while they fit, and
+- **At most 32 KiB:** tools are given whole, in order, while they fit, and
   each one after gets a line of its own: *`mcp__caf__render` changed, and
   its current definition was too long to include here: its input may
   differ from what you saw.*
