@@ -137,9 +137,10 @@ fn apply(saved: &mut Saved, entry: &Entry) {
 }
 
 /// Does the writes in `out` to `saved`, as a store would, answering each,
-/// and those that answering them gives.
-fn store(script: &mut Script, saved: &mut Saved, out: &[Value]) {
+/// and those that answering them gives: those writes, in order.
+fn store(script: &mut Script, saved: &mut Saved, out: &[Value]) -> Vec<Value> {
     let mut out = out.to_vec();
+    let mut writes = Vec::new();
     while !out.is_empty() {
         let mut next = Vec::new();
         for directive in with(&out, "storage") {
@@ -166,10 +167,12 @@ fn store(script: &mut Script, saved: &mut Saved, out: &[Value]) {
                 }
                 _ => continue,
             };
+            writes.push(directive["storage"].clone());
             next.extend(script.storage(ticket.0, StorageEvent::Done { written: 100 }));
         }
         out = next;
     }
+    writes
 }
 
 /// A chat begun on a run serving `app`, given all of it, its session
@@ -221,22 +224,26 @@ struct Reopened {
     notes: Vec<Value>,
     /// The chat as it's saved after.
     saved: Saved,
+    /// What was written of it from as its session opened.
+    writes: Vec<Value>,
 }
 
 /// `saved` restored on a run serving `app`, given all of it, a message
 /// sent, and its session continued: the test's conformance fixture.
 fn reopened(saved: Saved, app: &[AppToolSpec]) -> Reopened {
-    reopened_as(saved, app, true)
+    reopened_as(saved, app, true, false)
 }
 
 /// The same, restored again, writing no fixture.
 fn reopened_again(saved: Saved, app: &[AppToolSpec]) -> Reopened {
-    reopened_as(saved, app, false)
+    reopened_as(saved, app, false, false)
 }
 
 /// `saved` restored as [`reopened`] does, its core writing the test's
-/// conformance fixture if `fixtures`.
-fn reopened_as(saved: Saved, app: &[AppToolSpec], fixtures: bool) -> Reopened {
+/// conformance fixture if `fixtures`. If `settled`, it's written whole in
+/// this run before the message is sent, as a restored chat's second write
+/// is: what changes as its session opens is then added to its journal.
+fn reopened_as(saved: Saved, app: &[AppToolSpec], fixtures: bool, settled: bool) -> Reopened {
     let mut script = Script::new(host());
     if !fixtures {
         script.without_fixtures();
@@ -254,6 +261,14 @@ fn reopened_as(saved: Saved, app: &[AppToolSpec], fixtures: bool) -> Reopened {
     let mut kept = saved.clone();
     let out = script.storage(ticket, StorageEvent::Loaded(Box::new(saved)));
     store(&mut script, &mut kept, &out);
+    if settled {
+        for at in [1000, 2000] {
+            script.set_data(CHAT).0.expect("set");
+            script.at(at);
+            let out = script.woken();
+            store(&mut script, &mut kept, &out);
+        }
+    }
     // Nothing's said until the session opens: the notes it has are those
     // of earlier runs.
     let before = notes(&script).len();
@@ -270,15 +285,16 @@ fn reopened_as(saved: Saved, app: &[AppToolSpec], fixtures: bool) -> Reopened {
         .to_owned();
     let id = resume["id"].as_u64().expect("an id");
     let out = script.answers(proc, id, &json!({ "modes": default_modes() }));
-    store(&mut script, &mut kept, &out);
+    let mut writes = store(&mut script, &mut kept, &out);
     let notes = notes(&script).split_off(before);
     script.at(5000);
     let out = script.woken();
-    store(&mut script, &mut kept, &out);
+    writes.extend(store(&mut script, &mut kept, &out));
     Reopened {
         prompt,
         notes,
         saved: kept,
+        writes,
     }
 }
 
@@ -522,4 +538,42 @@ fn an_agent_that_doesnt_keep_its_tools_isnt_told() {
     let plain = ProfileChoice::Builtin(Builtin::TestPlain);
     assert!(!plain.keeps_tool_definitions());
     assert_eq!(script.core.tools_note_for(CHAT, &plain), None);
+}
+
+/// The entries of `writes` adding to the journal what a session was given.
+fn given_entries(writes: &[Value]) -> Vec<Value> {
+    (writes.iter())
+        .filter(|write| write["type"] == "Append")
+        .flat_map(|write| {
+            write["value"]["entries"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .filter(|entry| entry["type"] == "Given")
+        .collect()
+}
+
+#[test]
+fn what_the_session_was_given_is_added_to_the_journal_as_it_changes() {
+    let again = reopened_as(begun(&v1()), &v2(), false, true);
+    // Added to the journal, not only written whole.
+    assert!(
+        (again.writes.iter()).all(|write| write["type"] == "Append"),
+        "{:#?}",
+        again.writes
+    );
+    let given = given_entries(&again.writes);
+    assert_eq!(given.len(), 1, "{:#?}", again.writes);
+    let trim = &given[0]["value"]["tools"]["trim_clip"];
+    assert_eq!(trim["first"], json!(print_of(&v1()[1]).0));
+    assert_eq!(trim["last"], json!(print_of(&v2()[1]).0));
+
+    // Nothing changed, nothing of it is added.
+    let same = reopened_as(begun(&v1()), &v1(), false, true);
+    assert!(
+        (same.writes.iter()).any(|write| write["type"] == "Append"),
+        "it's written"
+    );
+    assert_eq!(given_entries(&same.writes), [] as [Value; 0]);
 }
