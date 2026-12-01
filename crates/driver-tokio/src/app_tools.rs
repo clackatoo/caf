@@ -289,6 +289,10 @@ impl<A: AppItem> AppTools<A> {
                     spec.hints,
                     spec.previews,
                 )
+                .with_definition(
+                    spec.description.clone(),
+                    spec.schema.clone().unwrap_or_default(),
+                )
             })
             .collect()
     }

@@ -98,7 +98,7 @@ fn sample(version: u32) -> Sample {
     match version {
         // The same values in each: what's added since is checked by
         // reading, and by the newest sample's shapes.
-        1..=8 => Sample {
+        1..=9 => Sample {
             header: from(header(version, 9)),
             before: before(),
             records: records(version),
@@ -413,7 +413,10 @@ fn records(version: u32) -> Vec<Vec<Entry<Pin, Notes>>> {
     if version >= 8 {
         first.extend(jobs().into_iter().map(change));
     }
-    from(json!([
+    if version >= 9 {
+        first.extend(tools_changed().into_iter().map(change));
+    }
+    let mut records = json!([
         first,
         [
             change(json!({ "type": "TurnLife", "value": {
@@ -432,7 +435,33 @@ fn records(version: u32) -> Vec<Vec<Entry<Pin, Notes>>> {
             { "type": "Session", "value": "s2" },
         ],
         last,
-    ]))
+    ]);
+    if version >= 9 {
+        records[1].as_array_mut().expect("a batch").push(given());
+    }
+    from(records)
+}
+
+/// What version 9 added: the note that a chat's tools changed since its
+/// session began.
+fn tools_changed() -> Vec<Value> {
+    vec![json!({ "type": "ItemAdded", "value": {
+        "turn": 8,
+        "item": item(83, None, json!({ "type": "Note", "value": { "type": "ToolsChanged", "value": {
+            "changed": [{ "name": "edit_project", "title": "Edit the project" }],
+            "removed": [{ "name": "old_render", "title": "Render old style" }],
+        }}})),
+    }})]
+}
+
+/// And what the new session was given of CAF's tools: Bash as first
+/// served, and `edit_project` changed since.
+fn given() -> Value {
+    let print = |c: char| c.to_string().repeat(64);
+    json!({ "type": "Given", "value": { "tools": {
+        "Bash": { "first": print('a'), "last": print('a') },
+        "edit_project": { "first": print('b'), "last": print('c') },
+    }}})
 }
 
 /// What version 7 added: a call the user stopped, one the agent did, and
@@ -574,6 +603,7 @@ fn after(version: u32) -> Saved<Pin, Notes> {
         match entry {
             Entry::Change(change) => saved.chat.apply(&change).expect("it fits"),
             Entry::Session(session) => saved.session = session,
+            Entry::Given(given) => saved.given = given,
             Entry::Data(data) => saved.data = data,
             _ => unreachable!(),
         }

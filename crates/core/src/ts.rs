@@ -102,9 +102,10 @@ mod tests {
     use crate::shape::{Samples, every_type, traces};
     use crate::time::{End, Mono, Now, Wall, Window};
     use crate::tool::{
-        Action, AppToolSpec, CafTool, Cut, DecidedBy, Decision, Diff, DiffLine, Ending, Hints,
-        Hunk, Image, LineChange, Lines, Link, Location, Origin, Output, Piece, ServedTool,
-        StoppedBy, Text, ToolCall, ToolKind, ToolStatus, Tools,
+        Action, AppToolSpec, CafTool, Cut, DecidedBy, Decision, Diff, DiffLine, Ending,
+        Fingerprint, GivenTool, GivenTools, Hints, Hunk, Image, LineChange, Lines, Link, Location,
+        Origin, Output, Piece, ServedTool, StoppedBy, Text, ToolCall, ToolKind, ToolNamed,
+        ToolStatus, Tools,
     };
     use crate::usage::{
         BadQuery, Bucket, ChatCounts, Estimate, LedgerLine, ModelPrice, ModelTokens, PriceLayer,
@@ -204,6 +205,10 @@ mod tests {
             Hints,
             AppToolSpec,
             ServedTool,
+            Fingerprint,
+            GivenTool,
+            GivenTools,
+            ToolNamed,
             Text,
             ToolCall,
             ToolKind,

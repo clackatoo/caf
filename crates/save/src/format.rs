@@ -113,6 +113,7 @@ pub(crate) fn read<A: AppItem, D: AppData>(
                     .apply(&change)
                     .map_err(|mismatch| damaged(&what, &format!("{mismatch:?}")))?,
                 Entry::Session(session) => saved.session = session,
+                Entry::Given(given) => saved.given = given,
                 Entry::Data(data) => saved.data = data,
                 _ => return Err(damaged(&what, "an entry this CAF can't apply")),
             }

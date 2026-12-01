@@ -667,8 +667,32 @@ fn saved() -> Saved {
         header: header(),
         chat: chat(),
         session: Some(AgentSessionId("s1".into())),
+        given: Some(given()),
         data: NoAppData,
     }
+}
+
+/// What a session was given of CAF's tools: Bash as first served, and
+/// `trim_clip` changed since.
+fn given() -> crate::tool::GivenTools {
+    use crate::tool::{Fingerprint, GivenTool};
+    let print = |c: char| Fingerprint(std::iter::repeat_n(c, 64).collect());
+    let mut given = crate::tool::GivenTools::default();
+    given.tools.insert(
+        "Bash".into(),
+        GivenTool {
+            first: print('a'),
+            last: print('a'),
+        },
+    );
+    given.tools.insert(
+        "trim_clip".into(),
+        GivenTool {
+            first: print('b'),
+            last: print('c'),
+        },
+    );
+    given
 }
 
 /// Adds one of every type CAF writes to `s`, but for those that have no
@@ -883,6 +907,17 @@ pub(crate) fn every_type(s: &mut Samples) {
     s.both(&Compacted {});
     s.both(&Note::SessionGone);
     s.both(&Note::ToolsLost);
+    s.both(&given());
+    s.both(&given().tools["trim_clip"]);
+    s.both(&given().tools["trim_clip"].first);
+    s.both(&crate::tool::ToolNamed::new("trim_clip", "Trim a clip"));
+    s.both(&Note::ToolsChanged {
+        changed: vec![crate::tool::ToolNamed::new("trim_clip", "Trim a clip")],
+        removed: vec![crate::tool::ToolNamed::new(
+            "old_render",
+            "Render old style",
+        )],
+    });
     s.both(&Unknown {
         what: "hologram".into(),
         raw: json!({ "sessionUpdate": "hologram" }),
@@ -1042,12 +1077,13 @@ pub(crate) fn every_type(s: &mut Samples) {
     s.both(&Refused::UnknownTool("trim_clip".into()));
     s.both(&CafTool::Edit.hints());
     s.both(&ServedTool::App("trim_clip".into()));
-    s.both(&crate::tool::AppToolSpec {
-        name: "trim_clip".into(),
-        title: "Trim a clip".into(),
-        hints: CafTool::Edit.hints(),
-        previews: true,
-    });
+    s.both(
+        &crate::tool::AppToolSpec::new("trim_clip", "Trim a clip", CafTool::Edit.hints(), true)
+            .with_definition(
+                "Trims a clip to a length in seconds.",
+                serde_json::json!({ "type": "object", "properties": { "clip": { "type": "integer" } } }),
+            ),
+    );
     s.both(&ConnectionInfo {
         id: ConnectionId(2),
         agent: AgentName("claude".into()),

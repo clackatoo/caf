@@ -27,6 +27,7 @@ import type {
   SignInState,
   ToolKind,
   ToolStatus,
+  ToolNamed,
   TurnLife,
 } from '@clackatoo/caf'
 import { CafError } from '@clackatoo/caf'
@@ -198,6 +199,8 @@ export function noteText(note: DeepReadonly<Note>): string {
       return 'You signed in to the agent: send the message again to try it now.'
     case 'ToolsLost':
       return "CAF's tools stopped working for this conversation; they'll be back when it's opened again."
+    case 'ToolsChanged':
+      return toolsChangedText(note.value.changed, note.value.removed)
     case 'AgentChanged':
     case 'NotOffered':
     case 'NotApplied':
@@ -207,6 +210,21 @@ export function noteText(note: DeepReadonly<Note>): string {
     default:
       return `A note this viewer doesn't know (${tagOf(note)}).`
   }
+}
+
+/** "This chat's tools changed since it began: *A* changed, and *B* was removed. The agent has been told." */
+function toolsChangedText(
+  changed: DeepReadonly<ToolNamed[]>,
+  removed: DeepReadonly<ToolNamed[]>,
+): string {
+  const list = (titles: string[]) =>
+    titles.length < 2 ? titles.join('') : `${titles.slice(0, -1).join(', ')} and ${titles[titles.length - 1]}`
+  const parts: string[] = []
+  if (changed.length > 0) parts.push(`${list(changed.map((tool) => tool.title))} changed`)
+  if (removed.length > 0) {
+    parts.push(`${list(removed.map((tool) => tool.title))} ${removed.length > 1 ? 'were' : 'was'} removed`)
+  }
+  return `This chat's tools changed since it began: ${parts.join(', and ')}. The agent has been told.`
 }
 
 /** A run of a note's text: the agent's own id for a choice is shown in a monospace font. */

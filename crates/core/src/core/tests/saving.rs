@@ -310,6 +310,7 @@ fn apply(saved: &mut Saved, entry: &Entry) {
     match entry {
         Entry::Change(change) => saved.chat.apply(change).expect("a journal entry fits"),
         Entry::Session(session) => saved.session.clone_from(session),
+        Entry::Given(given) => saved.given.clone_from(given),
         Entry::Data(data) => saved.data = *data,
     }
 }
@@ -394,6 +395,7 @@ fn saved(chat: &Value, session: Option<&str>, changed: i64) -> Saved {
         },
         chat,
         session: session.map(|session| crate::ids::AgentSessionId(session.to_owned())),
+        given: None,
         data: NoAppData,
     }
 }

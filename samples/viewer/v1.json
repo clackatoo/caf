@@ -1411,6 +1411,37 @@
                       "type": "ToolsLost"
                     }
                   }
+                },
+                {
+                  "id": 48,
+                  "window": {
+                    "start": 1800000000300,
+                    "end": {
+                      "type": "At",
+                      "value": 1800000000300
+                    }
+                  },
+                  "parent": null,
+                  "kind": {
+                    "type": "Note",
+                    "value": {
+                      "type": "ToolsChanged",
+                      "value": {
+                        "changed": [
+                          {
+                            "name": "trim_clip",
+                            "title": "Trim a clip"
+                          }
+                        ],
+                        "removed": [
+                          {
+                            "name": "old_render",
+                            "title": "Render old style"
+                          }
+                        ]
+                      }
+                    }
+                  }
                 }
               ],
               "imported": false,

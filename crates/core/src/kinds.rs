@@ -420,6 +420,7 @@ kinds!(Note {
     "NotOffered" => Note::NotOffered { .. },
     "NotApplied" => Note::NotApplied { .. },
     "ToolsLost" => Note::ToolsLost,
+    "ToolsChanged" => Note::ToolsChanged { .. },
 });
 
 kinds!(QuestionKind {

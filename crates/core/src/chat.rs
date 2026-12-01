@@ -603,6 +603,18 @@ pub enum Note {
     /// found closed before the adapter is found gone, so a chat can say
     /// this and then that its session was lost, for the one crash.
     ToolsLost,
+    /// The tools CAF serves the chat changed since its agent's session
+    /// began: said as a chat is opened again with something changed since
+    /// it was last opened. The agent's told too, with their definitions
+    /// now, as it otherwise goes on with the ones it first had. Never said
+    /// of a save made before CAF kept what a session was given, nor as a
+    /// session begins.
+    ToolsChanged {
+        /// The tools served differently now, in the order they're served.
+        changed: Vec<crate::tool::ToolNamed>,
+        /// The tools the session had and isn't served now.
+        removed: Vec<crate::tool::ToolNamed>,
+    },
 }
 
 /// Something the agent sent that CAF couldn't read, or an app item a

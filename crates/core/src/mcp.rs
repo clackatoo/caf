@@ -47,7 +47,7 @@ use serde_json::{Map, Value, json};
 use sha2::Sha256;
 
 use crate::ids::ChatId;
-use crate::tool::{CafTool, Hints};
+use crate::tool::{AppToolSpec, CafTool, Fingerprint, Hints};
 
 /// The longest line a connection takes from the agent, in bytes: one
 /// longer closes it ([`Out::Close`]). The driver enforces it while
@@ -331,6 +331,30 @@ impl AppListing {
             "_meta": { "anthropic/alwaysLoad": true },
         })
     }
+}
+
+impl From<&AppToolSpec> for AppListing {
+    /// The listing of the app's tool `spec`, as the core knows it
+    /// ([`Serving::app_tools`](crate::event::Serving::app_tools)): so what
+    /// the agent is shown is what the core fingerprints.
+    fn from(spec: &AppToolSpec) -> Self {
+        Self::new(
+            spec.name.clone(),
+            spec.title.clone(),
+            spec.description.clone(),
+            spec.schema.clone(),
+            spec.hints,
+        )
+    }
+}
+
+/// The fingerprint of `definition`, a tool's as `tools/list` gives it:
+/// the SHA-256 of its JSON with every object's keys sorted, so the same
+/// definition always has the same one, however it was built.
+#[must_use]
+pub fn fingerprint(definition: &Value) -> Fingerprint {
+    let _ = definition;
+    todo!()
 }
 
 /// `message` as a line: its JSON, and a newline.

@@ -1436,14 +1436,16 @@ impl<A: AppItem> ToolsDriver<A> {
             .filter(|name| listed.insert(name.as_str()))
             .filter_map(|name| self.app.spec(name))
             .map(|spec| {
-                let schema = spec.schema.clone().unwrap_or_default();
-                AppListing::new(
+                // What the core was told of it, so what the agent is shown is
+                // what the core fingerprints.
+                let told = caf_core::tool::AppToolSpec::new(
                     &spec.name,
                     &spec.title,
-                    &spec.description,
-                    schema,
                     spec.hints,
+                    spec.previews,
                 )
+                .with_definition(&spec.description, spec.schema.clone().unwrap_or_default());
+                AppListing::from(&told)
             })
             .collect();
         let mcp = Connection::new(&served.tools, &served.instructions).with_app_tools(listings);

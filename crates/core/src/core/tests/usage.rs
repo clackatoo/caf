@@ -585,6 +585,7 @@ fn a_restored_chats_spend_is_worked_out_again_from_its_turns() {
         },
         chat,
         session: Some(AgentSessionId(SESSION.to_owned())),
+        given: None,
         data: NoAppData,
     };
     let ticket = with(&out, "storage")[0]["storage"]["value"]["ticket"]

@@ -362,11 +362,18 @@ fn chat() -> Chat {
             name: Some("High".into()),
         },
         Note::ToolsLost,
+        Note::ToolsChanged {
+            changed: vec![crate::tool::ToolNamed::new("trim_clip", "Trim a clip")],
+            removed: vec![crate::tool::ToolNamed::new(
+                "old_render",
+                "Render old style",
+            )],
+        },
     ];
     // 24 to 34 are taken, so the newer notes follow.
     let notes = (notes
         .into_iter()
-        .zip([21, 22, 23, 41, 42, 43, 44, 45, 46, 47]))
+        .zip([21, 22, 23, 41, 42, 43, 44, 45, 46, 47, 48]))
     .map(|(note, id)| item(id, ended(300, 300), ItemKind::Note(note)))
     .collect();
     let mut imported = turn(

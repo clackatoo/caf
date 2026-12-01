@@ -1040,6 +1040,9 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             header,
             chat: mut whole,
             session,
+            // What the session was given: told the agent on restore, by
+            // CAF-24's build.
+            given: _,
             data,
         } = saved;
         let id = restore.chat;
@@ -1626,6 +1629,8 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             header: self.header(chat)?,
             chat: self.chats.get(&chat)?.clone(),
             session: self.runs.get(&chat).and_then(saved_session),
+            // Kept by CAF-24's build.
+            given: None,
             data: self.data.get(&chat).cloned().unwrap_or_default(),
         })
     }

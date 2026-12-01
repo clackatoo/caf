@@ -157,9 +157,14 @@ mod common;
 ///    ([`CafTool::TaskStop`](caf_core::tool::CafTool::TaskStop)) and what
 ///    it does ([`Action::Stop`](caf_core::tool::Action::Stop)):
 ///    additions, read from an older version's save as no job.
+/// 9. what a chat's agent session was given of the tools CAF serves
+///    ([`Saved::given`](caf_core::save::Saved::given),
+///    [`Entry::Given`](caf_core::save::Entry::Given)), and the note that
+///    they changed since ([`Note::ToolsChanged`](caf_core::chat::Note::ToolsChanged)):
+///    additions, read from an older version's save as not known.
 ///
 /// [`FailureReason::SettingNotApplied`]: caf_core::chat::FailureReason::SettingNotApplied
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 
 /// How hard to compress.
 #[non_exhaustive]

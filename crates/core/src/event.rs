@@ -35,7 +35,7 @@ use crate::usage::PriceTable;
 /// own tools ([`ServedTool`], [`Serving::app_tools`], and a call's title,
 /// bad input and app item); version 8 with a stopped call's end
 /// ([`ToolEvent::Stopped`]).
-pub const RECORDING_VERSION: u32 = 8;
+pub const RECORDING_VERSION: u32 = 9;
 
 /// Something that happened. `A` and `D` are the app's item and data
 /// types.

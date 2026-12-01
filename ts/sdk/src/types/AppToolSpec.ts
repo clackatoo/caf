@@ -26,4 +26,14 @@ hints: Hints,
  * Whether it shows what it would do before it's asked about
  * ([`ToolDirective::Preview`](crate::directive::ToolDirective::Preview)).
  */
-previews: boolean, };
+previews: boolean, 
+/**
+ * What it does, for the model. Recordings made before it was added
+ * read as empty.
+ */
+description: string, 
+/**
+ * Its input's JSON Schema: an object's. Recordings made before it was
+ * added read as `null`.
+ */
+schema: unknown, };

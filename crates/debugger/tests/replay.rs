@@ -318,7 +318,7 @@ fn a_recording_that_isnt_one_is_refused() {
     // One by an older CAF, which isn't read as CAF isn't released.
     let older = error(write("v7.jsonl", r#"{"caf_recording":7}"#));
     assert!(older.contains("version 7, by an older CAF"), "{older}");
-    assert!(older.contains("reads only version 8"), "{older}");
+    assert!(older.contains("reads only version 9"), "{older}");
     let newer = error(write("v9.jsonl", r#"{"caf_recording":9}"#));
     assert!(newer.contains("version 9, by a newer CAF"), "{newer}");
     assert!(error(write("junk.jsonl", "junk")).contains("first line"));
