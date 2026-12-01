@@ -280,21 +280,13 @@ impl<A: AppItem> AppTools<A> {
     /// What the core knows of each, in the order served.
     #[must_use]
     pub fn specs(&self) -> Vec<AppToolSpec> {
-        (self.tools.iter())
-            .map(|known| {
-                let spec = &known.spec;
-                AppToolSpec::new(
-                    spec.name.clone(),
-                    spec.title.clone(),
-                    spec.hints,
-                    spec.previews,
-                )
-                .with_definition(
-                    spec.description.clone(),
-                    spec.schema.clone().unwrap_or_default(),
-                )
-            })
-            .collect()
+        (self.tools.iter()).map(|known| told(&known.spec)).collect()
+    }
+
+    /// What the core knows of the tool `name`, if there is one: what the
+    /// agent is listed of it, so it's what the core fingerprints.
+    pub(crate) fn told(&self, name: &str) -> Option<AppToolSpec> {
+        self.spec(name).map(told)
     }
 
     /// Whether there are none.
@@ -330,6 +322,23 @@ impl<A: AppItem> std::fmt::Debug for AppTools<A> {
             .entries(self.tools.iter().map(|known| &known.spec.name))
             .finish()
     }
+}
+
+/// What the core is told of the tool `spec`: all the agent is listed of
+/// it, its description and schema with the rest. The connection lists it
+/// from this too ([`AppListing`](caf_core::mcp::AppListing)), so the two
+/// can't differ.
+fn told(spec: &ToolSpec) -> AppToolSpec {
+    AppToolSpec::new(
+        spec.name.clone(),
+        spec.title.clone(),
+        spec.hints,
+        spec.previews,
+    )
+    .with_definition(
+        spec.description.clone(),
+        spec.schema.clone().unwrap_or_default(),
+    )
 }
 
 /// `tool`'s input's schema, as schemars works it out: without `$schema`,

@@ -1,7 +1,7 @@
 ---
 title: The Transcript
 type: reference
-description: What a chat shows above the composer, as every CAF app should draw it. A finished turn as one summary line that opens into a timeline of its steps, a running turn live, tool calls with their diffs, output and who allowed them, questions attached to the composer, failures and their remedies, CAF's notes, a chat that lost its agent, and history from the agent's own record, with the words for each and what CAF tells the app.
+description: What a chat shows above the composer, as every CAF app should draw it. A finished turn as one summary line that opens into a timeline of its steps, a running turn live, tool calls with their diffs, output and who allowed them, questions attached to the composer, failures and their remedies, CAF's notes (a restored chat whose tools changed among them), a chat that lost its agent, and history from the agent's own record, with the words for each and what CAF tells the app.
 related:
   - caf/standard-interface/overview
   - caf/standard-interface/composer
@@ -486,6 +486,7 @@ agent's name in place of *Claude*:
 | `AgentChanged` | Calm | Claude changed by itself to the model Sonnet 5.5, and this chat follows it. |
 | `NotOffered` | Calm | Claude doesn't offer the model `claude-opus-4-8`, so that choice was dropped: the app's default, or else Claude's own, applies. |
 | `NotApplied` | Calm | Claude refused the model Opus 4.8, so that choice was dropped: the app's default, or else Claude's own, applies. |
+| `ToolsChanged` | Calm | This chat's tools changed since it began: Trim a clip and Count words changed, and Render a scene was removed. Claude has been told. |
 
 A note about a setting names the choice by the agent's name for it, as the
 agent last said it, which CAF keeps with the note (its `name`): *the model
@@ -496,6 +497,16 @@ note, so it reads the same when the agent no longer offers the choice, and
 in a restored chat. A switch that's on or off is named *fast mode on* or
 *fast mode off*; one the agent doesn't offer is named *fast mode* alone:
 *Claude doesn't offer fast mode, so that choice was dropped…*
+
+A note that the chat's tools changed is said as a restored chat's session is
+carried on, if the tools CAF serves it changed since it was last opened:
+the app shipped a new version of one, or CAF did of its own. It names them
+by their titles, as the user reads them, the changed ones first, in the
+order they're served, and one alone is *changed* or *was removed*. It's
+said once for each change; a chat saved by a CAF from before it kept what
+its tools were never says it. The agent's told what changed with its own
+note, in its instructions (see
+[Your own tools](~caf/concepts/your-own-tools#changing-your-tools-between-versions)).
 
 When the agent changes a setting by itself, the composer follows it: after
 the note here, it shows *Sonnet 5.5*. The turn's line still shows the model
@@ -640,7 +651,7 @@ Everything else is calm.
 | Send again | Sending the turn's message again: `Core::send`, or `FromViewer::Send`. |
 | Sign in | `Core::sign_in`, or a viewer's `FromViewer::Agent` with `AgentAction::SignIn`. |
 | Who may act | The viewer's `Rights`: `act` to send, stop and answer; `agents` to sign in. |
-| A note | `ItemKind::Note`, a `Note`. A setting's (`AgentChanged`, `NotOffered`, `NotApplied`) holds the `choice`, and the agent's `name` for it, if it said one. |
+| A note | `ItemKind::Note`, a `Note`. A setting's (`AgentChanged`, `NotOffered`, `NotApplied`) holds the `choice`, and the agent's `name` for it, if it said one. `ToolsChanged` holds the tools that `changed` and were `removed`, each a `ToolNamed`: its `name`, as it's served, and its `title`, which is what's shown. |
 | A lost chat | `ChatState::Lost`, with its `Lost` reason, and `Incompatible`'s. |
 | History | `Turn.imported`, from a chat opened with `SessionChoice::Continue`. |
 | The model divider | `Turn.model` differing from the turn before's. |

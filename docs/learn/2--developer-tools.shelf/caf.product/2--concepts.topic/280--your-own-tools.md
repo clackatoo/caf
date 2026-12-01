@@ -1,7 +1,7 @@
 ---
 title: Your Own Tools
 type: concept
-description: How an app gives its agents tools of its own, written in Rust, served beside CAF's on the same connection. A tool from a closure or the AppTool trait, its name and schema, hints for the policy, giving a chat its tools, a call step by step, input that doesn't fit, previews, jobs and their notices, the app's own item on a call, and trying a tool in a test.
+description: How an app gives its agents tools of its own, written in Rust, served beside CAF's on the same connection. A tool from a closure or the AppTool trait, its name and schema, hints for the policy, giving a chat its tools, telling a restored chat's agent that they changed, a call step by step, input that doesn't fit, previews, jobs and their notices, the app's own item on a call, and trying a tool in a test.
 related:
   - caf/concepts/serving-tools
   - caf/concepts/cafs-own-tools
@@ -205,9 +205,70 @@ to say.
 
 A chat given a tool the app didn't register is refused, as it opens and as
 it's restored (`Refused::UnknownTool`). A chat's tools aren't saved: give
-them again as it's restored (`RestoreChat::tools`), as for CAF's own. A
-call to one of the app's tools that the chat wasn't given is refused, and
-never runs.
+them again as it's restored (`RestoreChat::tools`), as for CAF's own. What
+its agent's session was shown of them is, so the agent can be told if
+they've changed since (below). A call to one of the app's tools that the
+chat wasn't given is refused, and never runs.
+
+## Changing your tools between versions
+
+A tool changes as your program does: a new field in its input, a new
+operation, a clearer description. A new chat is shown it as it is now. A
+restored chat is another matter: it carries on its agent's session, and an
+agent such as Claude keeps, inside that session, the definitions of the
+tools it began with. It's listed the new ones as the session resumes, but
+its model goes on by the old: it may not believe a field it never saw, and
+tell the user the tool can't do what it now can.
+
+So CAF tells it. With each saved chat, CAF keeps what its agent's session
+was shown of every tool CAF serves it, CAF's own and yours: a fingerprint
+of each tool's definition, exactly as it was listed to the agent, its name,
+title, description, schema and hints. Anything the agent is shown counts,
+a hint turned on included. As a restored chat's session is carried on, CAF
+compares each tool it serves with what the session first had of it, and
+if any differ, says so in the instructions it opens the session with,
+after CAF's own and before yours:
+
+```text
+The tools framewright gives you have changed since this conversation began. The definitions of them you were shown earlier in this conversation are out of date: use the ones below instead, even where they disagree with what you saw before, and don't tell the user something is unavailable because an earlier definition lacked it.
+<tool name="mcp__caf__trim_clip">{"title":"Trim a clip","description":"Trims a clip to a length in seconds, or to a marker.","inputSchema":{…}}</tool>
+These tools are no longer available, so don't call them: mcp__caf__render.
+```
+
+- **Each tool that changed** is given whole, its title, description and
+  schema now, in the order the chat's tools are served, by the name the
+  agent calls it by.
+- **A tool the session had, and isn't served now,** is named in the last
+  line, so the agent doesn't call it.
+- **A tool new to the session** isn't in the note: the agent is listed it
+  as the session resumes, and had no older definition of it to go by.
+- **The note is given every time** the session is carried on, not just
+  the first: it's in the instructions, which the agent doesn't keep, so a
+  tool that changed once is told of each time, until the chat's session
+  starts afresh.
+- **A new session** is shown the tools as they are, and gets no note: a
+  new chat, or one whose session was lost, stuck or couldn't be carried on.
+  What CAF keeps starts again from what that session is shown.
+- **At most 32 KB:** tools are given whole, in order, while they fit, and
+  each one after gets a line of its own: *`mcp__caf__render` changed, and
+  its current definition was too long to include here: its input may
+  differ from what you saw.*
+
+CAF's own tools count as yours do: a new CAF whose Read says more, or a
+chat given Edit that it wasn't before, which changes what Bash says of
+editing files, is told of the same way. An agent that doesn't keep its
+tools' definitions in its session, as Claude does, isn't told: it reads
+them afresh.
+
+The user is told too, once for each change: a restored chat whose tools
+changed since it was last opened says so as its session is carried on,
+naming them by their titles (`Note::ToolsChanged`, see
+[The transcript](~caf/standard-interface/transcript#caf-and-the-chat)). So
+a chat begun with version 1 of a tool, restored with version 2 and later
+with version 3, tells the user each time, while the agent is given version
+3 against version 1, as that's what it holds. A chat saved by a CAF from
+before it kept this has no record of what its session was shown (see
+[Saving and restoring chats](~caf/getting-started/saving-and-restoring-chats#a-save-stays-readable)).
 
 ## A call, step by step
 
