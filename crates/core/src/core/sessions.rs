@@ -298,7 +298,8 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             own.push_str("\n\n");
             own.push_str(&note);
         }
-        if let Some(meta) = profile.stripped(&own, run.instructions.as_deref()) {
+        let mcp_start = self.host.timers.mcp_start;
+        if let Some(meta) = profile.stripped(&own, run.instructions.as_deref(), mcp_start) {
             params["_meta"] = meta;
         }
         let purpose = Purpose::Open {

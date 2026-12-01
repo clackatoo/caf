@@ -204,7 +204,8 @@ fn a_newer_claude_keeps_its_profile() {
         crate::profiles::ProfileChoice::Builtin(crate::profiles::Builtin::ClaudeAgentAcp)
             .stripped(
                 &crate::profiles::own_instructions("caf-test", &[], &[]),
-                None
+                None,
+                crate::host::Timers::default().mcp_start,
             )
             .expect("stripped")
     );

@@ -72,4 +72,17 @@ sign_in?: Duration,
  * shutting down save at once. 1 s.
  * Recordings made before it was added read as the default.
  */
-save?: Duration, };
+save?: Duration, 
+/**
+ * How long Claude Code may wait for the app's MCP servers to start
+ * and list their tools before a session's first request goes without
+ * them. Longer holds a session's first message while a server that
+ * never starts is waited for; shorter risks a slow one being left
+ * out, with no one told. 2 min.
+ * Claude Code takes it as whole milliseconds, and at least 1, as it
+ * would read 0 as its own 30 s. It's also how long a request to one
+ * of the app's HTTP servers may take, a tool call's included, if it's
+ * longer than Claude Code's 60 s for each call.
+ * Recordings made before it was added read as the default.
+ */
+mcp_start?: Duration, };
