@@ -4498,7 +4498,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn what_tools_list_gives_fingerprints_as_the_core_makes_it() {
+    async fn what_tools_list_gives_is_what_the_core_lists_of_what_it_was_told() {
         let (mut h, _go, _drops) = trimming();
         h.serve_app(CHAT, &["trim_clip"]);
         let mut client = h.bound(CHAT).await;
@@ -4508,12 +4508,10 @@ mod tests {
         let listed = client.recv().await;
         let listed = listed["result"]["tools"].as_array().unwrap();
         // What the core makes of the same tools, from what it was told of
-        // the app's: what it fingerprints and tells the agent of.
+        // the app's: what it fingerprints and tells the agent of, so the
+        // same fingerprints.
         let app: Vec<AppListing> = h.serving.app_tools.iter().map(AppListing::from).collect();
-        let made = mcp::listing(&[CafTool::Read], &app);
-        assert_eq!(listed, &made);
-        let prints = |tools: &[Value]| tools.iter().map(mcp::fingerprint).collect::<Vec<_>>();
-        assert_eq!(prints(listed), prints(&made));
+        assert_eq!(listed, &mcp::listing(&[CafTool::Read], &app));
     }
 
     #[tokio::test]

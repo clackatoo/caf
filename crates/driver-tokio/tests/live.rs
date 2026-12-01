@@ -1273,7 +1273,7 @@ async fn claude_calls_the_apps_own_tool() {
 /// no such operation.
 ///
 /// ```text
-/// cargo test -p caf-driver-tokio --test live changed -- --ignored
+/// cargo test -p caf-driver-tokio --test live after_a_restore -- --ignored
 /// ```
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs a signed-in Claude, and spends usage"]
