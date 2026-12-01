@@ -388,11 +388,13 @@ fn objects_with<'a>(
 }
 
 /// A tiny MCP server, over standard input and output: `node server.mjs
-/// NAME WORD MARKER` offers one tool, `NAME_word`, which answers WORD, and
-/// adds NAME to the file MARKER as it starts, so a test can tell it ran.
+/// NAME WORD MARKER [DELAY]` offers one tool, `NAME_word`, which answers
+/// WORD, and adds NAME to the file MARKER as it starts, so a test can tell
+/// it ran. Given DELAY, it lists its tool that many milliseconds late, as
+/// a server slow to start does.
 const MCP_SERVER: &str = r#"import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-const [, , name, word, marker] = process.argv;
+const [, , name, word, marker, delay] = process.argv;
 appendFileSync(marker, `${name}\n`);
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
 createInterface({ input: process.stdin }).on("line", (line) => {
@@ -403,7 +405,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "initialize") {
     send({ id, result: { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name, version: "1.0.0" } } });
   } else if (method === "tools/list") {
-    send({ id, result: { tools: [{ name: `${name}_word`, description: "Says the word of the day.", inputSchema: { type: "object", properties: {} } }] } });
+    const list = () => send({ id, result: { tools: [{ name: `${name}_word`, description: "Says the word of the day.", inputSchema: { type: "object", properties: {} } }] } });
+    setTimeout(list, Number(delay ?? 0));
   } else if (method === "tools/call") {
     send({ id, result: { content: [{ type: "text", text: word }] } });
   } else if (method === "ping") {
@@ -1466,4 +1469,84 @@ async fn claude_calls_what_the_apps_tool_does_now_after_a_restore() {
     assert!(told, "the user is told the tools changed: {restored:#?}");
     drop(chat);
     stop(caf, running).await;
+}
+
+/// Claude, given an MCP server of the app's that takes 35 s to list its
+/// tools, longer than Claude Code waits by default (30 s), waits for it
+/// for as long as CAF's default [`Timers::mcp_start`] says, and calls its
+/// tool in the chat's first turn: the call is the server's, Done, and
+/// Claude says what only the tool knew. Without the timer, the turn runs
+/// without the tool, and nobody is told.
+///
+/// [`Timers::mcp_start`]: caf_core::host::Timers::mcp_start
+///
+/// ```text
+/// cargo test -p caf-driver-tokio --test live slow_to_start -- --ignored
+/// ```
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a signed-in Claude, and spends usage"]
+async fn claude_waits_for_an_mcp_server_slow_to_start() {
+    use caf_core::agent::McpServer;
+    use caf_core::tool::{Origin, ToolStatus};
+
+    /// How late the server lists its tool, past Claude Code's own 30 s.
+    const LATE: Duration = Duration::from_secs(35);
+
+    let folder = std::env::temp_dir().join(format!("caf-live-slow-mcp-{}", std::process::id()));
+    let tools = folder.with_extension("tools");
+    let mut folders = Folders(Vec::new());
+    folders.make(&folder);
+    folders.make(&tools);
+    let server = tools.join("server.mjs");
+    let marker = tools.join("started.txt");
+    std::fs::write(&server, MCP_SERVER).unwrap();
+    let mut command = SpawnCommand::new(on_path("node"));
+    command.args = vec![
+        server.into(),
+        "slow".into(),
+        "TANGERINE".into(),
+        marker.clone().into(),
+        LATE.as_millis().to_string().into(),
+    ];
+
+    let mut config = config_for(Host::new("caf-live-test", "0.0.0"), vec![claude()]);
+    if let Some(recording) = std::env::var_os("CAF_LIVE_RECORD") {
+        config.record = Some(recording.into());
+    }
+    config.policy = Box::new(AllowAll);
+    let (caf, running) = Caf::start(config);
+
+    let mut open = OpenChat::new("claude", &folder);
+    open.mcp_servers = vec![McpServer::Stdio {
+        name: "slow".into(),
+        command,
+    }];
+    let chat = caf.open_chat(open).await.unwrap();
+    let asked = std::time::Instant::now();
+    let turn = ask(
+        &chat,
+        "Call your slow_word tool, then reply with just the word it gave you.",
+    )
+    .await;
+    assert_eq!(turn.life, TurnLife::Finished, "{turn:#?}");
+    // The first request waited for the server.
+    assert!(asked.elapsed() >= LATE, "{:?}", asked.elapsed());
+
+    let call = (turn.items.iter())
+        .find_map(|item| match &item.kind {
+            ItemKind::Tool(call) if matches!(&call.origin, Origin::Server { server, .. } if server == "slow") => Some(call),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("it called the slow server's tool: {turn:#?}"));
+    assert_eq!(call.status, ToolStatus::Done, "{turn:#?}");
+    assert!(words(&turn).contains("TANGERINE"), "{turn:#?}");
+    assert!(marker.exists(), "the server started");
+
+    tokio::time::timeout(PATIENCE, async {
+        caf.shutdown().await;
+        running.await;
+    })
+    .await
+    .expect("shutting down");
+    drop(folders);
 }
