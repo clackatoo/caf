@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CafError, type Spend } from '@clackatoo/caf'
 import ChatView from '../../src/chat/ChatView.svelte'
+import { noteText } from '../../src/chat/words.ts'
 import { actions, chat, chatId, draw, item, life, lost, NOON, question, turn, words } from './build.ts'
 
 afterEach(cleanup)
@@ -294,6 +295,32 @@ describe('items', () => {
       expect(drawn.textContent).toContain(says)
     })
   }
+
+  // The tools CAF serves changed since the chat was last opened: named by
+  // their titles, as the user reads them, never by the names the agent
+  // calls them by.
+  const trim = { name: 'trim_clip', title: 'Trim a clip' }
+  const count = { name: 'word_count', title: 'Count the words' }
+  const bash = { name: 'Bash', title: 'Run a command' }
+  const render = { name: 'render', title: 'Render a scene' }
+  it.each([
+    [[trim], [], "This chat's tools changed since it began: Trim a clip changed. The agent has been told."],
+    [[trim, count], [], "This chat's tools changed since it began: Trim a clip and Count the words changed. The agent has been told."],
+    [
+      [trim, count, bash],
+      [render],
+      "This chat's tools changed since it began: Trim a clip, Count the words and Run a command changed, and Render a scene was removed. The agent has been told.",
+    ],
+    [[], [render], "This chat's tools changed since it began: Render a scene was removed. The agent has been told."],
+    [[], [render, trim], "This chat's tools changed since it began: Render a scene and Trim a clip were removed. The agent has been told."],
+  ])('says the tools changed: %j, %j removed', (changed, removed, says) => {
+    const note = { type: 'ToolsChanged', value: { changed, removed } }
+    expect(noteText(note as never)).toBe(says)
+    const { container } = draw(chat({ turns: [turn({ items: [item({ type: 'Note', value: note as never })] })] }))
+    const drawn = container.querySelector('.note')!
+    expect(drawn.querySelector('.who')?.textContent).toBe('CAF')
+    expect(drawn.textContent).toBe(`CAF${says}`)
+  })
 
   it('folds an unknown item, with what it was and its raw data', () => {
     const unknown = item({ type: 'Unknown', value: { what: 'plan_v2', raw: { steps: ['a'] }, summary: null, cut: null } })

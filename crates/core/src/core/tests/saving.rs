@@ -310,6 +310,7 @@ fn apply(saved: &mut Saved, entry: &Entry) {
     match entry {
         Entry::Change(change) => saved.chat.apply(change).expect("a journal entry fits"),
         Entry::Session(session) => saved.session.clone_from(session),
+        Entry::Given(given) => saved.given.clone_from(given),
         Entry::Data(data) => saved.data = *data,
     }
 }
@@ -394,6 +395,7 @@ fn saved(chat: &Value, session: Option<&str>, changed: i64) -> Saved {
         },
         chat,
         session: session.map(|session| crate::ids::AgentSessionId(session.to_owned())),
+        given: None,
         data: NoAppData,
     }
 }
@@ -982,7 +984,9 @@ fn a_restored_chat_is_given_its_tools_again_as_a_new_one_is() {
     );
     script.serving();
     script.restore(restore).0.expect("restoring");
-    let saved = saved(&mid_turn("claude"), Some("old"), 0);
+    let mut saved = saved(&mid_turn("claude"), Some("old"), 0);
+    // Its session was given what it's given now: it's told nothing of it.
+    saved.given = Some(super::given::record(&[CafTool::Write], &[]));
     let out = script.storage(1000, StorageEvent::Loaded(Box::new(saved)));
     assert_eq!(
         with(&out, "tool"),

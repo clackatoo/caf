@@ -994,6 +994,7 @@ fn restored(defaults: Vec<SettingChoice>, chat: &Value) -> Script {
         },
         chat,
         session: Some(AgentSessionId(SESSION.to_owned())),
+        given: None,
         data: NoAppData,
     };
     let ticket = with(&out, "storage")[0]["storage"]["value"]["ticket"]

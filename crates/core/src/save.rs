@@ -57,7 +57,7 @@ use crate::change::Change;
 use crate::chat::{AppData, AppItem, Chat, NoAppData, NoAppItems};
 use crate::ids::{AgentName, AgentSessionId, ChatId, Shelf};
 use crate::time::Wall;
-use crate::tool::Tools;
+use crate::tool::{GivenTools, Tools};
 
 /// What's saved of a chat, whole: a snapshot.
 #[non_exhaustive]
@@ -76,6 +76,11 @@ pub struct Saved<A: AppItem = NoAppItems, D: AppData = NoAppData> {
     /// The agent's session to continue, kept even once lost: what the
     /// agent knows it by.
     pub session: Option<AgentSessionId>,
+    /// What that session was given of the tools CAF serves, to tell it on
+    /// restore which have changed since. `None` if it isn't known: saves
+    /// made before CAF kept it, and a chat with no session yet.
+    #[serde(default)]
+    pub given: Option<GivenTools>,
     /// The app's data.
     pub data: D,
 }
@@ -133,6 +138,9 @@ pub enum Entry<A: AppItem = NoAppItems, D: AppData = NoAppData> {
     Change(Change<A>),
     /// The session to continue changed.
     Session(Option<AgentSessionId>),
+    /// What the session was given of the tools CAF serves changed
+    /// ([`Saved::given`]).
+    Given(Option<GivenTools>),
     /// The app set its data.
     Data(D),
 }

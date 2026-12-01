@@ -17,7 +17,7 @@
 //!   instructions.
 //! - **`notifications/initialized`** is taken, and **`ping`** answered
 //!   `{}`.
-//! - **`tools/list`** gives the chat's tools, on one page ([`tool_list`]):
+//! - **`tools/list`** gives the chat's tools, on one page ([`listing`]):
 //!   CAF's own, then the app's ([`AppListing`]).
 //! - **`tools/call`** is a call: to one of CAF's own ([`Out::Call`]), or
 //!   to one of the app's ([`Out::AppCall`]). One to a tool CAF doesn't
@@ -47,7 +47,7 @@ use serde_json::{Map, Value, json};
 use sha2::Sha256;
 
 use crate::ids::ChatId;
-use crate::tool::{CafTool, Hints};
+use crate::tool::{AppToolSpec, CafTool, Fingerprint, Hints};
 
 /// The longest line a connection takes from the agent, in bytes: one
 /// longer closes it ([`Out::Close`]). The driver enforces it while
@@ -186,13 +186,10 @@ impl Connection {
         self.open.keys().cloned().collect()
     }
 
-    /// What `tools/list` gives: CAF's own tools, then the app's.
+    /// What `tools/list` gives: CAF's own tools, then the app's
+    /// ([`listing`]).
     fn listed(&self) -> Value {
-        let mut list = tool_list(&self.tools);
-        if let Value::Array(tools) = &mut list {
-            tools.extend(self.app.iter().map(AppListing::definition));
-        }
-        list
+        Value::Array(listing(&self.tools, &self.app))
     }
 
     /// The answer to `initialize`, given `params`.
@@ -330,6 +327,65 @@ impl AppListing {
             },
             "_meta": { "anthropic/alwaysLoad": true },
         })
+    }
+}
+
+impl From<&AppToolSpec> for AppListing {
+    /// The listing of the app's tool `spec`, as the core knows it
+    /// ([`Serving::app_tools`](crate::event::Serving::app_tools)): so what
+    /// the agent is shown is what the core fingerprints.
+    fn from(spec: &AppToolSpec) -> Self {
+        Self::new(
+            spec.name.clone(),
+            spec.title.clone(),
+            spec.description.clone(),
+            spec.schema.clone(),
+            spec.hints,
+        )
+    }
+}
+
+/// The fingerprint of `definition`, a tool's as `tools/list` gives it:
+/// the SHA-256 of its JSON with every object's keys sorted, so the same
+/// definition always has the same one, however it was built.
+#[must_use]
+pub fn fingerprint(definition: &Value) -> Fingerprint {
+    use sha2::Digest as _;
+    let mut text = String::new();
+    sorted(definition, &mut text);
+    Fingerprint(hex(&Sha256::digest(text.as_bytes())))
+}
+
+/// Writes `value` to `out` as compact JSON, every object's keys sorted by
+/// their bytes, however serde_json keeps them.
+fn sorted(value: &Value, out: &mut String) {
+    let quoted = |text: &str| serde_json::to_string(text).expect("JSON writes");
+    match value {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            out.push('{');
+            for (at, key) in keys.into_iter().enumerate() {
+                if at > 0 {
+                    out.push(',');
+                }
+                out.push_str(&quoted(key));
+                out.push(':');
+                sorted(&map[key], out);
+            }
+            out.push('}');
+        }
+        Value::Array(values) => {
+            out.push('[');
+            for (at, value) in values.iter().enumerate() {
+                if at > 0 {
+                    out.push(',');
+                }
+                sorted(value, out);
+            }
+            out.push(']');
+        }
+        other => out.push_str(&other.to_string()),
     }
 }
 
@@ -479,7 +535,18 @@ pub enum AnswerPart {
 ///   once rather than searching for it.
 #[must_use]
 pub fn tool_list(tools: &[CafTool]) -> Value {
-    Value::Array(tools.iter().map(|&tool| definition(tool, tools)).collect())
+    Value::Array(listing(tools, &[]))
+}
+
+/// Every tool's definition, as `tools/list` gives it: CAF's own `tools`
+/// ([`tool_list`]), then the app's `app`, each in the order given. What a
+/// connection lists, and what the core fingerprints and tells the agent
+/// of a chat's tools, are all made here, so they can't differ.
+#[must_use]
+pub fn listing(tools: &[CafTool], app: &[AppListing]) -> Vec<Value> {
+    (tools.iter().map(|&tool| definition(tool, tools)))
+        .chain(app.iter().map(AppListing::definition))
+        .collect()
 }
 
 /// One tool's definition, for [`tool_list`], in a list of `tools`: what
@@ -976,6 +1043,74 @@ mod tests {
             ["command", "description", "run_in_background", "timeout"]
         );
         assert_eq!(fields(4), ["shell_id", "task_id"]);
+    }
+
+    #[test]
+    fn a_fingerprint_is_the_sha256_of_the_definition_with_its_keys_sorted() {
+        let definition = json!({
+            "name": "word_count",
+            "inputSchema": { "type": "object", "properties": { "text": { "type": "string" } } },
+            "title": "Count words",
+        });
+        // `printf %s '{"inputSchema":{"properties":{"text":{"type":"string"}},"type":"object"},"name":"word_count","title":"Count words"}' | sha256sum`.
+        let known = "80950dde3a748f7094b4c4be2b900ed6bbd3dc59e046d85beb108927ce9984ec";
+        assert_eq!(fingerprint(&definition), Fingerprint(known.to_owned()));
+        // The same, its keys in another order, nested ones too.
+        let mut reordered = Map::new();
+        reordered.insert("title".into(), json!("Count words"));
+        let mut schema = Map::new();
+        schema.insert("properties".into(), json!({ "text": { "type": "string" } }));
+        schema.insert("type".into(), json!("object"));
+        reordered.insert("inputSchema".into(), Value::Object(schema));
+        reordered.insert("name".into(), json!("word_count"));
+        assert_eq!(
+            fingerprint(&Value::Object(reordered)),
+            fingerprint(&definition)
+        );
+        // Anything else differing differs.
+        let mut other = definition.clone();
+        other["inputSchema"]["properties"]["text"]["type"] = json!("integer");
+        assert_ne!(fingerprint(&other), fingerprint(&definition));
+        assert_ne!(
+            fingerprint(&json!(["a", "b"])),
+            fingerprint(&json!(["b", "a"]))
+        );
+    }
+
+    #[test]
+    fn the_listing_is_cafs_tools_then_the_apps_and_fingerprints_as_listed() {
+        let mut connection = with_app();
+        let answer = answer_to(
+            &mut connection,
+            &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+        );
+        let listed = answer["result"]["tools"].as_array().expect("tools");
+        let app = with_app().app;
+        assert_eq!(&listing(&[CafTool::Read], &app), listed);
+        // An app tool's definition is the same however it reaches the
+        // core: as the app's spec, or as the listing.
+        let spec = AppToolSpec::new("word_count", "Count words", app[0].hints, false)
+            .with_definition(app[0].description.clone(), app[0].schema.clone());
+        assert_eq!(listing(&[], &[AppListing::from(&spec)])[0], listed[1]);
+    }
+
+    #[test]
+    fn bashs_fingerprint_changes_when_edit_is_added() {
+        let bash = |tools: &[CafTool]| {
+            let list = listing(tools, &[]);
+            let bash = (list.iter())
+                .find(|tool| tool["name"] == "Bash")
+                .expect("Bash");
+            fingerprint(bash)
+        };
+        assert_ne!(
+            bash(&[CafTool::Read, CafTool::Bash]),
+            bash(&[CafTool::Read, CafTool::Edit, CafTool::Bash])
+        );
+        assert_eq!(
+            bash(&[CafTool::Read, CafTool::Bash]),
+            bash(&[CafTool::Read, CafTool::Bash])
+        );
     }
 
     #[test]

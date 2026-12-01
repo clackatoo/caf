@@ -38,6 +38,7 @@ use crate::event::StorageEvent;
 use crate::ids::{AgentSessionId, ChatId, ItemId, Shelf, Ticket};
 use crate::save::{CannotRestore, Entry, Header, RestoreChat, Saved, SavedChat, SavedState};
 use crate::time::{End, Mono, Now, Wall};
+use crate::tool::GivenTools;
 
 /// The latest time a chat's UUID holds, in milliseconds: 48 bits.
 const MOST_MILLIS: u64 = (1 << 48) - 1;
@@ -208,6 +209,9 @@ pub(super) struct Kept<A: AppItem, D: AppData> {
     pub(super) profile: Option<String>,
     /// The session to continue, as its journal last said.
     pub(super) session: Option<AgentSessionId>,
+    /// What that session was given of CAF's tools, as its journal last
+    /// said.
+    pub(super) given: Option<GivenTools>,
     /// How many bytes its journal has taken in the store since its last
     /// snapshot.
     pub(super) journal: u64,
@@ -243,6 +247,7 @@ impl<A: AppItem, D: AppData> Kept<A, D> {
             changed: made,
             profile: None,
             session: None,
+            given: None,
             journal: 0,
             whole: !stored,
             behind: !stored,
@@ -1040,6 +1045,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             header,
             chat: mut whole,
             session,
+            given,
             data,
         } = saved;
         let id = restore.chat;
@@ -1139,6 +1145,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         }
         kept.profile = header.profile;
         kept.session.clone_from(&session);
+        kept.given.clone_from(&given);
         self.saving.kept.insert(id, kept);
         self.chats.insert(id, whole);
         self.data.insert(id, data);
@@ -1180,6 +1187,9 @@ impl<A: AppItem, D: AppData> Core<A, D> {
                 caf_tools,
                 app_tools,
                 tools_lost: false,
+                // What its session was given is compared with what it's
+                // served as the session's opened again.
+                given,
             },
         );
         self.serve(id, out);
@@ -1255,6 +1265,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             return;
         }
         self.note_session(chat);
+        self.note_given(chat);
         self.note_changed(now, chat);
         let Some(saved) = self.saved_whole(chat) else {
             return;
@@ -1468,6 +1479,18 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         }
     }
 
+    /// The journal hears if what `chat`'s session was given of CAF's tools
+    /// changed.
+    fn note_given(&mut self, chat: ChatId) {
+        let given = self.runs.get(&chat).and_then(|run| run.given.as_ref());
+        if let Some(kept) = self.saving.kept.get_mut(&chat)
+            && kept.given.as_ref() != given
+        {
+            kept.given = given.cloned();
+            kept.add(Entry::Given(given.cloned()));
+        }
+    }
+
     /// Notes when `chat` changed and when to write it, if it changed in
     /// this call.
     fn note_changed(&mut self, now: Now, chat: ChatId) {
@@ -1504,6 +1527,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         let chats: Vec<ChatId> = self.saving.kept.keys().copied().collect();
         for chat in chats {
             self.note_session(chat);
+            self.note_given(chat);
             self.note_changed(now, chat);
             if self.save_at(chat).is_some_and(|at| at <= now.mono) {
                 self.write(now, chat, out);
@@ -1546,6 +1570,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
     pub(super) fn write(&mut self, now: Now, chat: ChatId, out: &mut Vec<Directive<A, D>>) {
         // What changed this call, and its session, go with it.
         self.note_session(chat);
+        self.note_given(chat);
         self.note_changed(now, chat);
         let Some(kept) = self.saving.kept.get_mut(&chat) else {
             return;
@@ -1626,6 +1651,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             header: self.header(chat)?,
             chat: self.chats.get(&chat)?.clone(),
             session: self.runs.get(&chat).and_then(saved_session),
+            given: self.runs.get(&chat).and_then(|run| run.given.clone()),
             data: self.data.get(&chat).cloned().unwrap_or_default(),
         })
     }
@@ -1706,6 +1732,9 @@ fn saved_session<A: AppItem>(run: &Run<A>) -> Option<AgentSessionId> {
         app_tools: _,
         // Each session is told once.
         tools_lost: _,
+        // What the session was given is saved beside it
+        // (`Saved::given`).
+        given: _,
         // A restored chat's commands start again in its folder.
         shell: _,
         // A restored chat's notices waiting are stopped, held or not.

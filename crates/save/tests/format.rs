@@ -18,6 +18,7 @@ fn applied(mut saved: Saved<Pin, Notes>, entries: &[Entry<Pin, Notes>]) -> Saved
         match entry {
             Entry::Change(change) => saved.chat.apply(change).expect("it fits"),
             Entry::Session(session) => saved.session.clone_from(session),
+            Entry::Given(given) => saved.given.clone_from(given),
             Entry::Data(data) => saved.data = data.clone(),
             _ => unreachable!(),
         }

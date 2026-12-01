@@ -1434,17 +1434,10 @@ impl<A: AppItem> ToolsDriver<A> {
         let mut listed = std::collections::HashSet::new();
         let listings = (served.app.iter())
             .filter(|name| listed.insert(name.as_str()))
-            .filter_map(|name| self.app.spec(name))
-            .map(|spec| {
-                let schema = spec.schema.clone().unwrap_or_default();
-                AppListing::new(
-                    &spec.name,
-                    &spec.title,
-                    &spec.description,
-                    schema,
-                    spec.hints,
-                )
-            })
+            // What the core was told of it, so what the agent is shown is
+            // what the core fingerprints.
+            .filter_map(|name| self.app.told(name))
+            .map(|told| AppListing::from(&told))
             .collect();
         let mcp = Connection::new(&served.tools, &served.instructions).with_app_tools(listings);
         if let Some(old) = self.bound.get(&chat).copied() {
@@ -4463,14 +4456,23 @@ mod tests {
         let (mut h, _go, _drops) = trimming();
         let mut hints = caf_core::tool::Hints::default();
         hints.destructive = true;
+        let known: Vec<_> = (h.serving.app_tools.iter())
+            .map(|spec| {
+                caf_core::tool::AppToolSpec::new(&spec.name, &spec.title, spec.hints, spec.previews)
+            })
+            .collect();
         assert_eq!(
-            h.serving.app_tools,
+            known,
             [caf_core::tool::AppToolSpec::new(
                 "trim_clip",
                 "Trim a clip",
                 hints,
                 true
             )]
+        );
+        assert!(
+            h.serving.app_tools[0].schema.is_object(),
+            "the core knows its schema"
         );
         h.serve_app(CHAT, &["trim_clip"]);
         let mut client = h.bound(CHAT).await;
@@ -4493,6 +4495,25 @@ mod tests {
         );
         assert_eq!(trim["annotations"]["destructiveHint"], true);
         assert_eq!(trim["annotations"]["readOnlyHint"], false);
+    }
+
+    #[tokio::test]
+    async fn what_tools_list_gives_fingerprints_as_the_core_makes_it() {
+        let (mut h, _go, _drops) = trimming();
+        h.serve_app(CHAT, &["trim_clip"]);
+        let mut client = h.bound(CHAT).await;
+        client
+            .send(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))
+            .await;
+        let listed = client.recv().await;
+        let listed = listed["result"]["tools"].as_array().unwrap();
+        // What the core makes of the same tools, from what it was told of
+        // the app's: what it fingerprints and tells the agent of.
+        let app: Vec<AppListing> = h.serving.app_tools.iter().map(AppListing::from).collect();
+        let made = mcp::listing(&[CafTool::Read], &app);
+        assert_eq!(listed, &made);
+        let prints = |tools: &[Value]| tools.iter().map(mcp::fingerprint).collect::<Vec<_>>();
+        assert_eq!(prints(listed), prints(&made));
     }
 
     #[tokio::test]

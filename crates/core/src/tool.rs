@@ -224,6 +224,15 @@ pub struct AppToolSpec {
     /// Whether it shows what it would do before it's asked about
     /// ([`ToolDirective::Preview`](crate::directive::ToolDirective::Preview)).
     pub previews: bool,
+    /// What it does, for the model. Recordings made before it was added
+    /// read as empty.
+    #[serde(default)]
+    pub description: String,
+    /// Its input's JSON Schema: an object's. Recordings made before it was
+    /// added read as `null`.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
+    pub schema: serde_json::Value,
 }
 
 impl AppToolSpec {
@@ -242,6 +251,116 @@ impl AppToolSpec {
             title: title.into(),
             hints,
             previews,
+            description: String::new(),
+            schema: serde_json::Value::Null,
+        }
+    }
+
+    /// The same, doing what `description` says, taking input of `schema`:
+    /// what the agent is shown of it, with the rest
+    /// ([`AppListing`](crate::mcp::AppListing)).
+    #[must_use]
+    pub fn with_definition(
+        mut self,
+        description: impl Into<String>,
+        schema: serde_json::Value,
+    ) -> Self {
+        self.description = description.into();
+        self.schema = schema;
+        self
+    }
+}
+
+/// A fingerprint of a tool's definition as CAF lists it to the agent: the
+/// SHA-256 of its JSON, its keys sorted, in lowercase hex. Two definitions
+/// with the same fingerprint read the same to the agent
+/// ([`mcp::fingerprint`](crate::mcp::fingerprint)).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Fingerprint(pub String);
+
+/// What a chat's agent session was given of one tool CAF serves.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GivenTool {
+    /// Its definition as the session first had it: what the agent holds of
+    /// it for the session's life, whatever it's served since.
+    pub first: Fingerprint,
+    /// Its definition as it was last served, when the chat was last
+    /// opened: what [`Note::ToolsChanged`](crate::chat::Note::ToolsChanged)
+    /// is said against, so it's said once a change.
+    pub last: Fingerprint,
+    /// Whether it was served when the chat was last opened: one that
+    /// stopped being is said to be removed once, as the chat is next
+    /// opened, and kept, as the session still knows it. A record written
+    /// without it reads as served.
+    #[serde(default = "served")]
+    pub served: bool,
+}
+
+/// What [`GivenTool::served`] reads as if it isn't written.
+fn served() -> bool {
+    true
+}
+
+impl GivenTool {
+    /// A tool first had as `first`, and last served as `last`, as it's
+    /// served still.
+    #[must_use]
+    pub fn new(first: Fingerprint, last: Fingerprint) -> Self {
+        Self {
+            first,
+            last,
+            served: true,
+        }
+    }
+}
+
+/// What a chat's agent session was given of the tools CAF serves it, its
+/// own and the app's, by name: kept with the chat
+/// ([`Saved::given`](crate::save::Saved::given)), so a restore can tell
+/// the agent which have changed since.
+///
+/// It only grows for the session's life: a tool is added as it's first
+/// served, and kept if it stops being. It starts again, from what's served
+/// then, whenever the chat's agent session does.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GivenTools {
+    /// Each tool, by the name it's served by (CAF's own, such as `Bash`,
+    /// or the app's).
+    pub tools: std::collections::BTreeMap<String, GivenTool>,
+    /// The session began before CAF kept what it was given, as a chat
+    /// saved by an older CAF did: what it first had isn't known, so each
+    /// tool's `first` is only what it was served when CAF began keeping
+    /// it, and the agent is told of every tool each time the session is
+    /// opened again, for the rest of its life. A record written without it
+    /// reads as known.
+    #[serde(default)]
+    pub first_unknown: bool,
+}
+
+/// A tool, as a note names it: by its name, as the agent calls it, and its
+/// title, as the user reads it.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ToolNamed {
+    /// Its name, as it's served (such as `edit_project`).
+    pub name: String,
+    /// Its title, such as "Edit the project".
+    pub title: String,
+}
+
+impl ToolNamed {
+    /// The tool `name`, titled `title`.
+    #[must_use]
+    pub fn new(name: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            title: title.into(),
         }
     }
 }

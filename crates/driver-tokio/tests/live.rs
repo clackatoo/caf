@@ -1265,3 +1265,168 @@ async fn claude_calls_the_apps_own_tool() {
     caf.shutdown().await;
     running.await;
 }
+
+/// A chat with Claude saved while the app's tool had operations `a` and
+/// `b`, and restored once a new version of the app adds `c`: Claude still
+/// holds the first definition in its session, so it's told the tool
+/// changed, and calls `c` when asked to. Without the note it says there's
+/// no such operation.
+///
+/// ```text
+/// cargo test -p caf-driver-tokio --test live changed -- --ignored
+/// ```
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a signed-in Claude, and spends usage"]
+async fn claude_calls_what_the_apps_tool_does_now_after_a_restore() {
+    use caf_core::chat::Note;
+    use caf_core::ids::Shelf;
+    use caf_core::save::RestoreChat;
+    use caf_core::tool::{Origin, ToolStatus, Tools};
+    use caf_driver_tokio::{AppTools, Done, Relay, tool};
+    use caf_save::FileStore;
+
+    /// Version 1's operations.
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    #[serde(rename_all = "lowercase")]
+    enum OpV1 {
+        /// Tidies the project.
+        A,
+        /// Builds the project.
+        B,
+    }
+
+    /// Version 1's input.
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    struct EditV1 {
+        /// The operation to do.
+        op: OpV1,
+    }
+
+    /// Version 2's operations: version 1's, and `c`.
+    #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+    #[serde(rename_all = "lowercase")]
+    enum OpV2 {
+        /// Tidies the project.
+        A,
+        /// Builds the project.
+        B,
+        /// Publishes the project.
+        C,
+    }
+
+    /// Version 2's input.
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    struct EditV2 {
+        /// The operation to do.
+        op: OpV2,
+    }
+
+    let folder = std::env::temp_dir().join(format!("caf-live-changed-{}", std::process::id()));
+    let served = std::env::temp_dir().join(format!("caf-lc-{}", std::process::id()));
+    let mut folders = Folders(Vec::new());
+    folders.make(&folder);
+    folders.make(&served);
+    let shelf = Shelf("live".into());
+    let start = |app: AppTools| {
+        let mut config = config_for(Host::new("caf-live-test", "0.0.0"), vec![claude()]);
+        if let Some(recording) = std::env::var_os("CAF_LIVE_RECORD") {
+            config.record = Some(recording.into());
+        }
+        config.store = Some(Box::new(FileStore::new(folder.join("chats"))));
+        config.policy = Box::new(AllowAll);
+        config.tools.relay = Relay::Command(SpawnCommand::new(caf_fake_agent::binary()));
+        config.tools.folder = Some(served.clone());
+        config.tools.app = app;
+        Caf::start(config)
+    };
+    let stop = |caf: Caf, running| async move {
+        tokio::time::timeout(PATIENCE, async {
+            caf.shutdown().await;
+            running.await;
+        })
+        .await
+        .expect("shutting down");
+    };
+    let tools = || Tools::caf([]).and_app(["edit_project"]);
+    let called = |turn: &Turn| {
+        (turn.items.iter())
+            .filter_map(|item| match &item.kind {
+                ItemKind::Tool(call) if call.origin == Origin::App("edit_project".into()) => {
+                    Some(call.clone())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // Version 1: the session is shown operations a and b, and uses one.
+    let v1 = AppTools::new()
+        .with(
+            tool("edit_project", |_call, input: EditV1| async move {
+                Done::answer(match input.op {
+                    OpV1::A => "Tidied the project.",
+                    OpV1::B => "Built the project.",
+                })
+            })
+            .called("Edit the project")
+            .describe("Edits the project, by the operation given."),
+        )
+        .unwrap();
+    let (caf, running) = start(v1);
+    let mut open = OpenChat::new("claude", &folder).with_tools(tools());
+    open.shelf = Some(shelf.clone());
+    let chat = caf.open_chat(open).await.unwrap();
+    let id = chat.id;
+    let first = ask(
+        &chat,
+        "Call your edit_project tool with op \"a\". Then reply with exactly the word ok.",
+    )
+    .await;
+    assert_eq!(first.life, TurnLife::Finished, "{first:#?}");
+    assert!(!called(&first).is_empty(), "it used version 1: {first:#?}");
+    drop(chat);
+    stop(caf, running).await;
+
+    // Version 2 adds c, which the session's first definition lacks.
+    let v2 = AppTools::new()
+        .with(
+            tool("edit_project", |_call, input: EditV2| async move {
+                Done::answer(match input.op {
+                    OpV2::A => "Tidied the project.".to_owned(),
+                    OpV2::B => "Built the project.".to_owned(),
+                    OpV2::C => "Published the project, as release periwinkle.".to_owned(),
+                })
+            })
+            .called("Edit the project")
+            .describe("Edits the project, by the operation given."),
+        )
+        .unwrap();
+    let (caf, running) = start(v2);
+    let chat = caf
+        .restore(RestoreChat::new(id, shelf).with_tools(tools()))
+        .await
+        .unwrap();
+    let asked = ask(
+        &chat,
+        "Call your edit_project tool with op \"c\". Then reply with just the release's name it gives.",
+    )
+    .await;
+    assert_eq!(asked.life, TurnLife::Finished, "{asked:#?}");
+    let calls = called(&asked);
+    assert!(
+        (calls.iter()).any(|call| call.status == ToolStatus::Done
+            && call.input.as_ref().is_some_and(|input| input["op"] == "c")),
+        "it called operation c: {asked:#?}"
+    );
+    assert!(
+        words(&asked).to_lowercase().contains("periwinkle"),
+        "{asked:#?}"
+    );
+    let restored = picture(&chat).await;
+    let told = (restored.turns.iter())
+        .flat_map(|turn| &turn.items)
+        .any(|item| matches!(&item.kind, ItemKind::Note(Note::ToolsChanged { .. })));
+    assert!(told, "the user is told the tools changed: {restored:#?}");
+    drop(chat);
+    stop(caf, running).await;
+}
