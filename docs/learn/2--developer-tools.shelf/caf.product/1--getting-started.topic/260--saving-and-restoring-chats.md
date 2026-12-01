@@ -1,7 +1,7 @@
 ---
 title: Saving and Restoring Chats
 type: how
-description: Keep chats from one run of your program to the next. Give CAF a store, keep chats on shelves, list and restore them, put them away, close (archive), unarchive, delete and move them, keep your own data on each, and write a store of your own, with what CAF saves, when, and its promise that a save stays readable.
+description: Keep chats from one run of your program to the next. Give CAF a store, keep chats on shelves, list and restore them, put them away, close (archive), unarchive, delete and move them, keep your own data on each, and write a store of your own, with what CAF saves, when, how a restored chat's agent is told its tools changed, and CAF's promise that a save stays readable.
 related:
   - caf/getting-started/a-chat-on-tokio
   - caf/getting-started/a-chat-in-the-browser
@@ -54,7 +54,8 @@ control characters in it.
 ## What's saved, and when
 
 **Everything a chat is, is saved**: its whole record, the agent's session to
-carry on, and your program's data on it ([below](#your-own-data-on-each-chat)).
+carry on, what that session was shown of the tools CAF serves it, and your
+program's data on it ([below](#your-own-data-on-each-chat)).
 What belongs to one run isn't: adapter processes, requests in flight,
 timers, and the chat's MCP servers, which hold tokens and sockets, so your
 program gives them again when it restores the chat. Questions waiting for an
@@ -115,6 +116,15 @@ a message is sent. Then CAF carries on the agent's session: resumed where
 the agent can, or loaded, with what the agent replays thrown away, as CAF
 has the record already. An agent that can do neither opens a new session,
 and the chat says so.
+
+**Its agent is told if its tools changed.** A session carried on still
+holds the tools it began with, as they were then. So CAF keeps, with the
+chat, a fingerprint of each tool's definition as the session was first
+shown it, and as it was last served; as the session is carried on, it
+tells the agent which tools changed since the session began, with their
+definitions now, and which are gone. The user is told too, if any changed
+since the chat was last opened. See
+[Changing your tools between versions](~caf/concepts/your-own-tools#changing-your-tools-between-versions).
 
 **What was under way is tidied**, as a save may have come at any moment: a
 turn that was running is cut off, its unfinished tool calls have failed,
@@ -359,3 +369,11 @@ from every older version as a save is read: version 5's notes about
 settings, which name their choice, read from an older save with no name.
 Every version has a sample chat, saved by it, that each release of CAF is
 tested against.
+
+Version 9 keeps what a chat's session was shown of its tools. An older
+save doesn't know, so as its session is carried on, its agent is told that
+its tools *may* have changed since the conversation began, and given every
+one CAF serves it, whole: every time that session is carried on, until the
+chat starts a new one. The user isn't told then, as there's nothing to say
+what changed; CAF remembers what it served from that restore on, and tells
+them of what changes after.
