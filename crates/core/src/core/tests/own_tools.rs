@@ -37,6 +37,7 @@ fn stripped(prompt: &str) -> Value {
             "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS": "1",
             "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
             "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+            "MCP_TIMEOUT": "120000",
         },
         "extraArgs": { "disable-slash-commands": null },
     } } })
@@ -94,6 +95,22 @@ fn with_no_instructions_from_the_app_claude_has_only_cafs() {
         let out = script.answers(PROC, 1000, &claude_init());
         assert_eq!(sent(&out, "session/new")["params"]["_meta"], stripped(OWN));
     }
+}
+
+#[test]
+fn claude_waits_for_the_apps_mcp_servers_as_long_as_the_host_says() {
+    let mut patient = host();
+    patient.timers.mcp_start = std::time::Duration::from_secs(300);
+    let mut script = Script::new(patient);
+    script
+        .open(OpenChat::new("claude", "/work"))
+        .0
+        .expect("opened");
+    let out = script.answers(PROC, 1000, &claude_init());
+    assert_eq!(
+        sent(&out, "session/new")["params"]["_meta"]["claudeCode"]["options"]["env"]["MCP_TIMEOUT"],
+        "300000"
+    );
 }
 
 #[test]

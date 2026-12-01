@@ -72,4 +72,13 @@ sign_in?: Duration,
  * shutting down save at once. 1 s.
  * Recordings made before it was added read as the default.
  */
-save?: Duration, };
+save?: Duration, 
+/**
+ * How long Claude Code may wait for the app's MCP servers to start
+ * and list their tools before a chat's first request goes without
+ * them. Longer holds a chat's first message while a server that
+ * never starts is waited for; shorter risks a slow one being left
+ * out, with no one told. 2 min.
+ * Recordings made before it was added read as the default.
+ */
+mcp_start?: Duration, };

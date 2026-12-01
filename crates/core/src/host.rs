@@ -176,6 +176,15 @@ pub struct Timers {
     #[serde(default = "save_default")]
     #[cfg_attr(feature = "ts", ts(as = "Option<crate::ts::Duration>", optional))]
     pub save: Duration,
+    /// How long Claude Code may wait for the app's MCP servers to start
+    /// and list their tools before a chat's first request goes without
+    /// them. Longer holds a chat's first message while a server that
+    /// never starts is waited for; shorter risks a slow one being left
+    /// out, with no one told. 2 min.
+    /// Recordings made before it was added read as the default.
+    #[serde(default = "mcp_start_default")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<crate::ts::Duration>", optional))]
+    pub mcp_start: Duration,
 }
 
 /// [`Timers::sign_in`]'s default, for hosts written before it.
@@ -186,6 +195,11 @@ fn sign_in_default() -> Duration {
 /// [`Timers::save`]'s default, for hosts written before it.
 fn save_default() -> Duration {
     Duration::from_secs(1)
+}
+
+/// [`Timers::mcp_start`]'s default, for hosts written before it.
+fn mcp_start_default() -> Duration {
+    Duration::from_mins(2)
 }
 
 impl Host {
@@ -250,6 +264,7 @@ impl Default for Timers {
             group_poll: Duration::from_millis(50),
             sign_in: sign_in_default(),
             save: save_default(),
+            mcp_start: mcp_start_default(),
         }
     }
 }

@@ -187,6 +187,7 @@
 //! did: in the unstable `models` field, set with `session/set_model`.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use agent_client_protocol_schema::v1 as acp;
 use serde::{Deserialize, Serialize};
@@ -706,12 +707,21 @@ impl ProfileChoice {
 
     /// What to add to `session/new`, `session/load` and `session/resume`,
     /// as their `_meta`, so the agent has none of its own tools: given
-    /// CAF's own instructions to it, and the app's (`instructions`).
+    /// CAF's own instructions to it, and the app's (`instructions`), and
+    /// how long it may wait for the app's MCP servers to start
+    /// ([`Timers::mcp_start`](crate::host::Timers::mcp_start)).
     /// `None` if nothing is added: the test and fake agents have no tools
     /// to turn off, and the cautious profile doesn't say how.
-    pub(crate) fn stripped(&self, own: &str, instructions: Option<&str>) -> Option<Value> {
+    pub(crate) fn stripped(
+        &self,
+        own: &str,
+        instructions: Option<&str>,
+        mcp_start: Duration,
+    ) -> Option<Value> {
         match self {
-            Self::Builtin(Builtin::ClaudeAgentAcp) => Some(claude_stripped(own, instructions)),
+            Self::Builtin(Builtin::ClaudeAgentAcp) => {
+                Some(claude_stripped(own, instructions, mcp_start))
+            }
             // Made-up agents, with no tools.
             #[cfg(test)]
             Self::Builtin(
@@ -1498,8 +1508,10 @@ fn tool_uses(tools: &[CafTool], app: bool) -> String {
 /// CAF's instructions (`own`) and the app's as its whole system prompt.
 /// Checked against claude-agent-acp 0.98.0, which spreads
 /// `_meta.claudeCode.options` into the Claude Agent SDK's options as they
-/// are, merging `env` into its own and `extraArgs` into its own.
-fn claude_stripped(own: &str, instructions: Option<&str>) -> Value {
+/// are, merging `env` into its own and `extraArgs` into its own. Claude
+/// Code holds a session's first request for up to `mcp_start` while the
+/// app's MCP servers start, and past it sends it without their tools.
+fn claude_stripped(own: &str, instructions: Option<&str>, mcp_start: Duration) -> Value {
     let prompt = match instructions.filter(|text| !text.is_empty()) {
         Some(text) => format!("{own}\n\n{text}"),
         None => own.to_owned(),
@@ -1531,6 +1543,9 @@ fn claude_stripped(own: &str, instructions: Option<&str>) -> Value {
             "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS": "1",
             "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
             "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+            // In milliseconds. Not `MCP_TOOL_TIMEOUT`, which is each
+            // call's.
+            "MCP_TIMEOUT": mcp_start.as_millis().to_string(),
         },
         "extraArgs": { "disable-slash-commands": null },
     } } })
@@ -1949,6 +1964,7 @@ pub(crate) mod tests {
 
     #[test]
     fn every_profile_but_the_cautious_one_says_how_to_strip_its_agent() {
+        let wait = Duration::from_mins(2);
         for builtin in [
             Builtin::ClaudeAgentAcp,
             Builtin::TestNpm,
@@ -1962,19 +1978,32 @@ pub(crate) mod tests {
             assert!(profile.strips(), "{builtin:?}");
             // Only Claude has tools to turn off.
             assert_eq!(
-                profile.stripped("Ours.", Some("Theirs.")).is_some(),
+                profile.stripped("Ours.", Some("Theirs."), wait).is_some(),
                 builtin == Builtin::ClaudeAgentAcp,
                 "{builtin:?}"
             );
         }
         assert!(!ProfileChoice::Cautious.strips());
-        assert_eq!(ProfileChoice::Cautious.stripped("Ours.", None), None);
+        assert_eq!(ProfileChoice::Cautious.stripped("Ours.", None, wait), None);
         let options = &claude()
-            .stripped("Ours.", Some("Theirs."))
+            .stripped("Ours.", Some("Theirs."), wait)
             .expect("stripped")["claudeCode"]["options"];
         assert_eq!(options["systemPrompt"], "Ours.\n\nTheirs.");
         // CAF asks about its own tools itself.
         assert_eq!(options["allowedTools"], json!(["mcp__caf"]));
+    }
+
+    #[test]
+    fn claude_waits_as_long_as_the_host_says_for_the_apps_mcp_servers_to_start() {
+        let waits = |mcp_start| {
+            let stripped = claude().stripped("Ours.", None, mcp_start);
+            stripped.expect("stripped")["claudeCode"]["options"]["env"]["MCP_TIMEOUT"].clone()
+        };
+        assert_eq!(
+            waits(crate::host::Timers::default().mcp_start),
+            json!("120000")
+        );
+        assert_eq!(waits(Duration::from_millis(4500)), json!("4500"));
     }
 
     #[test]
