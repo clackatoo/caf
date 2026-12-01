@@ -486,7 +486,7 @@ agent's name in place of *Claude*:
 | `AgentChanged` | Calm | Claude changed by itself to the model Sonnet 5.5, and this chat follows it. |
 | `NotOffered` | Calm | Claude doesn't offer the model `claude-opus-4-8`, so that choice was dropped: the app's default, or else Claude's own, applies. |
 | `NotApplied` | Calm | Claude refused the model Opus 4.8, so that choice was dropped: the app's default, or else Claude's own, applies. |
-| `ToolsChanged` | Calm | This chat's tools changed since it began: Trim a clip and Count words changed, and Render a scene was removed. Claude has been told. |
+| `ToolsChanged` | Calm | This chat's tools changed since it was last open: Trim a clip and Count words changed, and Render a scene was removed. Claude has been told. |
 
 A note about a setting names the choice by the agent's name for it, as the
 agent last said it, which CAF keeps with the note (its `name`): *the model
@@ -504,9 +504,11 @@ the app shipped a new version of one, or CAF did of its own. It names them
 by their titles, as the user reads them, the changed ones first, in the
 order they're served, and one alone is *changed* or *was removed*; a
 removed tool the app no longer registers is named by its name. It's said
-once for each change, a tool changed back to what it was included; a chat saved by a CAF from before it kept what
-its tools were never says it. The agent's told what changed with its own
-note, in its instructions (see
+once for each change, a tool changed back to what it was included. A chat
+saved by a CAF from before it kept what its tools were doesn't say it the
+first time it's restored, as nothing says what they were before; it says
+what changes after. The agent's told what changed with its own note, in
+its instructions (see
 [Your own tools](~caf/concepts/your-own-tools#changing-your-tools-between-versions)).
 
 When the agent changes a setting by itself, the composer follows it: after
