@@ -725,6 +725,40 @@ impl ProfileChoice {
         }
     }
 
+    /// Whether an agent with this profile keeps the tool definitions a
+    /// session began with for the session's life, so it's told as its
+    /// session is opened again of those CAF serves differently now. Claude
+    /// Code does; an agent that lists its tools afresh each time needn't
+    /// be told, but one isn't known yet, so every profile says yes.
+    pub(crate) fn keeps_tool_definitions(&self) -> bool {
+        match self {
+            Self::Builtin(Builtin::ClaudeAgentAcp) => true,
+            #[cfg(test)]
+            Self::Builtin(Builtin::TestPlain) => false,
+            #[cfg(test)]
+            Self::Builtin(Builtin::TestNpm | Builtin::TestDownload | Builtin::TestModels) => true,
+            #[cfg(feature = "fake")]
+            Self::Builtin(Builtin::Fake) => true,
+            Self::Cautious => true,
+        }
+    }
+
+    /// The name the agent calls CAF's tool `tool` by: Claude Code's
+    /// `mcp__caf__<tool>`, as CAF's fake agent's too, and the tool's own
+    /// name for others.
+    pub(crate) fn caf_tool_name(&self, tool: &str) -> String {
+        match self {
+            Self::Builtin(Builtin::ClaudeAgentAcp) => {
+                format!("mcp__{}__{tool}", claude_server_name(CAF_SERVER))
+            }
+            #[cfg(feature = "fake")]
+            Self::Builtin(Builtin::Fake) => {
+                format!("mcp__{}__{tool}", claude_server_name(CAF_SERVER))
+            }
+            _ => tool.to_owned(),
+        }
+    }
+
     /// Whether an adapter with this profile says by itself whether it's
     /// signed in (`_auth/status_update`).
     pub(crate) fn pushes_status(&self) -> bool {

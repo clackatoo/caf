@@ -16,4 +16,12 @@ export type GivenTools = {
  * Each tool, by the name it's served by (CAF's own, such as `Bash`,
  * or the app's).
  */
-tools: { [key in string]: GivenTool }, };
+tools: { [key in string]: GivenTool }, 
+/**
+ * The session began before CAF kept what it was given, as a chat
+ * saved by an older CAF did: what it first had isn't known, so each
+ * tool's `first` is only what it was served when CAF began keeping
+ * it, and the agent is told of every tool each time the session is
+ * opened again, for the rest of its life.
+ */
+first_unknown: boolean, };

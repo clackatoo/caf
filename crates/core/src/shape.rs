@@ -672,26 +672,21 @@ fn saved() -> Saved {
     }
 }
 
-/// What a session was given of CAF's tools: Bash as first served, and
-/// `trim_clip` changed since.
+/// What a session was given of CAF's tools: Bash as first served,
+/// `trim_clip` changed since, and `old_render` no longer served.
 fn given() -> crate::tool::GivenTools {
     use crate::tool::{Fingerprint, GivenTool};
     let print = |c: char| Fingerprint(std::iter::repeat_n(c, 64).collect());
     let mut given = crate::tool::GivenTools::default();
-    given.tools.insert(
-        "Bash".into(),
-        GivenTool {
-            first: print('a'),
-            last: print('a'),
-        },
-    );
-    given.tools.insert(
-        "trim_clip".into(),
-        GivenTool {
-            first: print('b'),
-            last: print('c'),
-        },
-    );
+    given
+        .tools
+        .insert("Bash".into(), GivenTool::new(print('a'), print('a')));
+    given
+        .tools
+        .insert("trim_clip".into(), GivenTool::new(print('b'), print('c')));
+    let mut gone = GivenTool::new(print('d'), print('d'));
+    gone.served = false;
+    given.tools.insert("old_render".into(), gone);
     given
 }
 

@@ -455,13 +455,15 @@ fn tools_changed() -> Vec<Value> {
 }
 
 /// And what the new session was given of CAF's tools: Bash as first
-/// served, and `edit_project` changed since.
+/// served, `edit_project` changed since, and `old_render` no longer
+/// served.
 fn given() -> Value {
     let print = |c: char| c.to_string().repeat(64);
     json!({ "type": "Given", "value": { "tools": {
-        "Bash": { "first": print('a'), "last": print('a') },
-        "edit_project": { "first": print('b'), "last": print('c') },
-    }}})
+        "Bash": { "first": print('a'), "last": print('a'), "served": true },
+        "edit_project": { "first": print('b'), "last": print('c'), "served": true },
+        "old_render": { "first": print('d'), "last": print('d'), "served": false },
+    }, "first_unknown": false }})
 }
 
 /// What version 7 added: a call the user stopped, one the agent did, and
@@ -880,6 +882,24 @@ fn every_version_reads_as_its_sample_says() {
         assert_eq!(flags, 1, "{changed}: the second chat is squeezed");
         let read = decode(&other.snapshot, &other.journal);
         assert_eq!(read, Ok(values.squeezed), "{changed}");
+    }
+}
+
+#[test]
+fn a_save_before_version_9_doesnt_know_what_its_session_was_given() {
+    for version in 1..=VERSION {
+        let read = |name| read(version, name);
+        let saved = decode::<Pin, Notes>(&read("snapshot"), &read("journal")).expect("it reads");
+        if version < 9 {
+            assert_eq!(saved.given, None, "v{version}");
+        } else {
+            let given = saved.given.expect("known");
+            assert!(given.tools["edit_project"].served && !given.tools["old_render"].served);
+            assert_ne!(
+                given.tools["edit_project"].first,
+                given.tools["edit_project"].last
+            );
+        }
     }
 }
 

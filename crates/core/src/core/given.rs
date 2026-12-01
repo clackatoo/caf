@@ -1,0 +1,380 @@
+//! What a chat's agent session was given of the tools CAF serves it
+//! ([`GivenTools`]), and telling the agent and the user when they've
+//! changed since.
+//!
+//! An agent such as Claude Code keeps the tool definitions its session
+//! began with for the session's life: opened again, it lists CAF's tools
+//! afresh, but the model is still shown the old ones. So each time a
+//! session is continued, the agent is told in its instructions which of
+//! the tools it has changed since it began, with their definitions now,
+//! and which are gone ([`tools_note`]); and the user is told, once a
+//! change, what changed since the chat was last opened
+//! ([`Note::ToolsChanged`]).
+//!
+//! The record is kept by each tool's fingerprint
+//! ([`fingerprint`](crate::mcp::fingerprint)) of its definition as it's
+//! listed ([`listing`](crate::mcp::listing)), the one function a chat's
+//! connection lists its tools with, so what's compared is what the agent
+//! is shown.
+
+use serde_json::{Value, json};
+
+use super::Core;
+use crate::chat::{AppData, AppItem, Note};
+use crate::ids::ChatId;
+use crate::mcp::{AppListing, fingerprint, listing};
+use crate::profiles::ProfileChoice;
+use crate::time::Now;
+use crate::tool::{CafTool, Fingerprint, GivenTool, GivenTools, ToolNamed};
+
+/// The longest note to the agent of its tools having changed, in bytes:
+/// 32 KiB. Tools whose definitions don't fit are named, each in a line.
+pub(crate) const MOST_TOOLS_NOTE: usize = 32 << 10;
+
+/// One tool a chat is served, as it's listed.
+#[derive(Clone, Debug)]
+pub(super) struct Listed {
+    /// Its name, as it's served.
+    pub(super) name: String,
+    /// Its title, as the user reads it.
+    pub(super) title: String,
+    /// Its definition, as `tools/list` gives it.
+    pub(super) definition: Value,
+    /// Its definition's fingerprint.
+    pub(super) print: Fingerprint,
+}
+
+impl Listed {
+    /// The tool `definition` lists.
+    fn of(definition: Value) -> Self {
+        let text = |key: &str| (definition[key].as_str().unwrap_or_default()).to_owned();
+        Self {
+            name: text("name"),
+            title: text("title"),
+            print: fingerprint(&definition),
+            definition,
+        }
+    }
+}
+
+impl<A: AppItem, D: AppData> Core<A, D> {
+    /// The tools `chat` is served, in the order they're listed: CAF's own,
+    /// then the app's.
+    pub(super) fn served_listing(&self, chat: ChatId) -> Vec<Listed> {
+        let Some(run) = self.runs.get(&chat) else {
+            return Vec::new();
+        };
+        let app: Vec<AppListing> = (run.app_tools.iter())
+            .filter_map(|name| self.app_spec(name))
+            .map(AppListing::from)
+            .collect();
+        (listing(&run.caf_tools, &app).into_iter())
+            .map(Listed::of)
+            .collect()
+    }
+
+    /// What to tell `chat`'s agent, after CAF's own instructions, as its
+    /// session is continued: [`tools_note`], if its profile says the agent
+    /// keeps the definitions a session began with.
+    pub(super) fn tools_note_for(&self, chat: ChatId, profile: &ProfileChoice) -> Option<String> {
+        if !profile.keeps_tool_definitions() {
+            return None;
+        }
+        let run = self.runs.get(&chat)?;
+        tools_note(
+            &self.host.name,
+            run.given.as_ref(),
+            &self.served_listing(chat),
+            |name| profile.caf_tool_name(name),
+        )
+    }
+
+    /// `chat`'s session opened at `now`: `continued` if it's the session
+    /// its record is of, opened again, and otherwise a new one. A new
+    /// one's record starts afresh, from what it's served. A continued
+    /// one's gains the tools it's served for the first time, and the user
+    /// is told of those served differently since it was last opened, or no
+    /// longer: unless it isn't known what it was given, as of a chat saved
+    /// by an older CAF, whose record just starts from now.
+    pub(super) fn given_opened(&mut self, now: Now, chat: ChatId, continued: bool) {
+        let listed = self.served_listing(chat);
+        let Some(run) = self.runs.get_mut(&chat) else {
+            return;
+        };
+        let (given, changed, removed) = match run.given.take() {
+            Some(mut given) if continued => {
+                let (changed, removed) = merged(&mut given, &listed);
+                (given, changed, removed)
+            }
+            None if continued => {
+                let mut given = fresh(&listed);
+                given.first_unknown = true;
+                (given, Vec::new(), Vec::new())
+            }
+            _ => (fresh(&listed), Vec::new(), Vec::new()),
+        };
+        run.given = Some(given);
+        if changed.is_empty() && removed.is_empty() {
+            return;
+        }
+        let removed = (removed.into_iter())
+            .map(|name| {
+                let title = self.title_of(&name);
+                ToolNamed::new(name, title)
+            })
+            .collect();
+        self.say(now, chat, Note::ToolsChanged { changed, removed });
+    }
+
+    /// The title of the tool `name`, which a chat is no longer served:
+    /// CAF's own's as it's listed, the app's as it registered it, if it
+    /// still has, and otherwise its name.
+    fn title_of(&self, name: &str) -> String {
+        if let Some(tool) = CafTool::named(name) {
+            return Listed::of(listing(&[tool], &[]).remove(0)).title;
+        }
+        self.app_spec(name)
+            .map_or_else(|| name.to_owned(), |spec| spec.title.clone())
+    }
+}
+
+/// A record of a new session, given `listed`.
+fn fresh(listed: &[Listed]) -> GivenTools {
+    let mut given = GivenTools::default();
+    for tool in listed {
+        (given.tools).insert(
+            tool.name.clone(),
+            GivenTool::new(tool.print.clone(), tool.print.clone()),
+        );
+    }
+    given
+}
+
+/// Brings `given` up to `listed`, what its session is served as it's opened
+/// again: a tool served for the first time is added, as the session sees
+/// it as it is now; one served differently than when the chat was last
+/// opened, or served again, is changed; and one no longer served, that
+/// was then, is removed, though kept, as the session still knows it. The
+/// tools changed, in the order they're listed, and the names of those
+/// removed.
+fn merged(given: &mut GivenTools, listed: &[Listed]) -> (Vec<ToolNamed>, Vec<String>) {
+    let mut changed = Vec::new();
+    for tool in listed {
+        match given.tools.get_mut(&tool.name) {
+            None => {
+                (given.tools).insert(
+                    tool.name.clone(),
+                    GivenTool::new(tool.print.clone(), tool.print.clone()),
+                );
+            }
+            Some(had) => {
+                if !had.served || had.last != tool.print {
+                    changed.push(ToolNamed::new(tool.name.clone(), tool.title.clone()));
+                }
+                had.last.clone_from(&tool.print);
+                had.served = true;
+            }
+        }
+    }
+    let mut removed = Vec::new();
+    for (name, had) in &mut given.tools {
+        if had.served && !listed.iter().any(|tool| tool.name == *name) {
+            had.served = false;
+            removed.push(name.clone());
+        }
+    }
+    (changed, removed)
+}
+
+/// What a session continued is told of its tools, after CAF's own
+/// instructions, `host` being the app's name: those it's served now
+/// (`listed`) whose definitions differ from those it began with (as
+/// `given` says), each whole, and those it had and isn't served now. If
+/// it isn't known what the session was given, every tool it's served,
+/// said to perhaps have changed. Each tool is named as the agent calls it
+/// (`name`). `None` if nothing changed.
+///
+/// At most [`MOST_TOOLS_NOTE`] long: tools are given whole, in the order
+/// they're listed, while they fit with a line for each of the rest, and
+/// the rest each have that line.
+pub(super) fn tools_note(
+    host: &str,
+    given: Option<&GivenTools>,
+    listed: &[Listed],
+    name: impl Fn(&str) -> String,
+) -> Option<String> {
+    let unknown = given.is_none_or(|given| given.first_unknown);
+    let changed: Vec<&Listed> = (listed.iter())
+        .filter(|tool| {
+            unknown
+                || (given.and_then(|given| given.tools.get(&tool.name)))
+                    .is_some_and(|had| had.first != tool.print)
+        })
+        .collect();
+    let removed: Vec<String> = given.map_or_else(Vec::new, |given| {
+        (given.tools.keys())
+            .filter(|had| !listed.iter().any(|tool| tool.name == **had))
+            .map(|had| name(had))
+            .collect()
+    });
+    if changed.is_empty() && removed.is_empty() {
+        return None;
+    }
+    let (have, are) = if unknown {
+        ("may have", "may be")
+    } else {
+        ("have", "are")
+    };
+    let mut note = format!(
+        "The tools {host} gives you {have} changed since this conversation began. The \
+         definitions of them you were shown earlier in this conversation {are} out of date: use \
+         the ones below instead, even where they disagree with what you saw before, and don't \
+         tell the user something is unavailable because an earlier definition lacked it."
+    );
+    let gone = if removed.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n\nThese tools are no longer available, so don't call them: {}.",
+            removed.join(", ")
+        )
+    };
+    let wholes: Vec<String> = (changed.iter())
+        .map(|tool| {
+            let definition = json!({
+                "title": tool.definition["title"],
+                "description": tool.definition["description"],
+                "inputSchema": tool.definition["inputSchema"],
+            });
+            format!("<tool name=\"{}\">{definition}</tool>", name(&tool.name))
+        })
+        .collect();
+    let lines: Vec<String> = (changed.iter())
+        .map(|tool| {
+            format!(
+                "`{}` changed, and its current definition was too long to include here: its \
+                 input may differ from what you saw.",
+                name(&tool.name)
+            )
+        })
+        .collect();
+    // What the lines of the tools from each on take, each after a newline.
+    let mut rest = vec![0; lines.len() + 1];
+    for at in (0..lines.len()).rev() {
+        rest[at] = rest[at + 1] + 1 + lines[at].len();
+    }
+    let mut used = note.len() + gone.len() + 1;
+    let mut whole = true;
+    for (at, (tool, line)) in wholes.iter().zip(&lines).enumerate() {
+        whole = whole && used + 1 + tool.len() + rest[at + 1] <= MOST_TOOLS_NOTE;
+        let piece = if whole { tool } else { line };
+        note.push_str(if at == 0 { "\n\n" } else { "\n" });
+        note.push_str(piece);
+        used += 1 + piece.len();
+    }
+    note.push_str(&gone);
+    Some(note)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// The app's tool `name`, its description `long` bytes long, listed.
+    fn listed(name: &str, long: usize) -> Listed {
+        let spec = crate::tool::AppToolSpec::new(name, name, crate::tool::Hints::default(), false)
+            .with_definition("x".repeat(long), json!({ "type": "object" }));
+        Listed::of(listing(&[], &[AppListing::from(&spec)]).remove(0))
+    }
+
+    /// A record of a session that began with each of `listed` as something
+    /// else.
+    fn changed_since(listed: &[Listed]) -> GivenTools {
+        let mut given = GivenTools::default();
+        for tool in listed {
+            let old = Fingerprint("0".repeat(64));
+            given
+                .tools
+                .insert(tool.name.clone(), GivenTool::new(old.clone(), old));
+        }
+        given
+    }
+
+    #[test]
+    fn tools_too_long_to_give_whole_are_named_in_a_line_each() {
+        let tools = [
+            listed("small", 100),
+            listed("big", 20_000),
+            listed("bigger", 20_000),
+            listed("tiny", 10),
+        ];
+        let given = changed_since(&tools);
+        let note = tools_note("Clips", Some(&given), &tools, str::to_owned).expect("a note");
+        assert!(note.len() <= MOST_TOOLS_NOTE, "{}", note.len());
+        assert!(note.contains("<tool name=\"small\">"));
+        assert!(note.contains("<tool name=\"big\">"));
+        // Once one doesn't fit, the rest each have a line, in order, even
+        // one that would.
+        let line = |name: &str| {
+            format!(
+                "`{name}` changed, and its current definition was too long to include here: \
+                 its input may differ from what you saw."
+            )
+        };
+        assert!(note.ends_with(&format!("</tool>\n{}\n{}", line("bigger"), line("tiny"))));
+        assert!(!note.contains("<tool name=\"tiny\">"));
+    }
+
+    #[test]
+    fn the_whole_note_stays_within_its_most() {
+        // Each fits alone, but not with what's after it.
+        let tools: Vec<Listed> = (0..3).map(|at| listed(&format!("t{at}"), 15_000)).collect();
+        let mut given = changed_since(&tools);
+        given.tools.insert(
+            "gone".into(),
+            GivenTool::new(Fingerprint("0".repeat(64)), Fingerprint("0".repeat(64))),
+        );
+        let note = tools_note("Clips", Some(&given), &tools, str::to_owned).expect("a note");
+        assert!(note.len() <= MOST_TOOLS_NOTE, "{}", note.len());
+        assert_eq!(note.matches("<tool name=").count(), 2);
+        assert!(note.ends_with("so don't call them: gone."));
+    }
+
+    #[test]
+    fn tools_are_named_as_the_agent_calls_them() {
+        let tools = [listed("trim_clip", 10)];
+        let mut given = changed_since(&tools);
+        given.tools.insert(
+            "Edit".into(),
+            GivenTool::new(Fingerprint("0".repeat(64)), Fingerprint("0".repeat(64))),
+        );
+        let claude =
+            crate::profiles::ProfileChoice::Builtin(crate::profiles::Builtin::ClaudeAgentAcp);
+        let note = tools_note("Clips", Some(&given), &tools, |name| {
+            claude.caf_tool_name(name)
+        })
+        .expect("a note");
+        assert!(note.contains("<tool name=\"mcp__caf__trim_clip\">"));
+        assert!(note.ends_with("don't call them: mcp__caf__Edit."));
+        let other = crate::profiles::ProfileChoice::Cautious;
+        assert_eq!(other.caf_tool_name("trim_clip"), "trim_clip");
+    }
+
+    #[test]
+    fn nothing_changed_is_no_note() {
+        let tools = [listed("trim_clip", 10)];
+        let mut given = GivenTools::default();
+        given.tools.insert(
+            "trim_clip".into(),
+            GivenTool::new(tools[0].print.clone(), tools[0].print.clone()),
+        );
+        assert_eq!(
+            tools_note("Clips", Some(&given), &tools, str::to_owned),
+            None
+        );
+        // Nor is a session with no tools, even one not known.
+        assert_eq!(tools_note("Clips", None, &[], str::to_owned), None);
+    }
+}

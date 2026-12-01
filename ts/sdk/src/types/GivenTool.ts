@@ -15,4 +15,10 @@ first: Fingerprint,
  * opened: what [`Note::ToolsChanged`](crate::chat::Note::ToolsChanged)
  * is said against, so it's said once a change.
  */
-last: Fingerprint, };
+last: Fingerprint, 
+/**
+ * Whether it was served when the chat was last opened: one that
+ * stopped being is said to be removed once, as the chat is next
+ * opened, and kept, as the session still knows it.
+ */
+served: boolean, };

@@ -138,6 +138,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
                 caf_tools,
                 app_tools,
                 tools_lost: false,
+                given: None,
             },
         );
         self.serve(chat, out);
@@ -264,6 +265,11 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             Some(_) if caps.load => How::Load,
             Some(_) => How::New,
         };
+        // A session continued is told of the tools it has that changed
+        // since it began, after CAF's own instructions.
+        let tools_note = (how != How::New)
+            .then(|| self.tools_note_for(chat, &profile))
+            .flatten();
         let Some(run) = self.runs.get_mut(&chat) else {
             return;
         };
@@ -287,7 +293,11 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         if let Some(session) = &run.session {
             params["sessionId"] = json!(session.0);
         }
-        let own = own_instructions(&self.host.name, &run.caf_tools, &run.app_tools);
+        let mut own = own_instructions(&self.host.name, &run.caf_tools, &run.app_tools);
+        if let Some(note) = tools_note {
+            own.push_str("\n\n");
+            own.push_str(&note);
+        }
         if let Some(meta) = profile.stripped(&own, run.instructions.as_deref()) {
             params["_meta"] = meta;
         }
@@ -384,10 +394,15 @@ impl<A: AppItem, D: AppData> Core<A, D> {
                     .get("sessionId")
                     .and_then(Value::as_str)
                     .map(|id| AgentSessionId(id.to_owned()));
-                let session = made.or(asked).filter(|session| keepable(&session.0));
+                let session = made
+                    .or(asked.clone())
+                    .filter(|session| keepable(&session.0));
                 match (waiting, session) {
                     (true, Some(session)) => {
-                        self.session_open(now, chat, proc, session, &result, out);
+                        // The session asked to continue, continued; any
+                        // other is new.
+                        let continued = how != How::New && asked.as_ref() == Some(&session);
+                        self.session_open(now, chat, (proc, continued), session, &result, out);
                     }
                     (true, None) => {
                         report(
@@ -442,12 +457,12 @@ impl<A: AppItem, D: AppData> Core<A, D> {
     }
 
     /// `chat`'s session is open, as `session` on `proc`, the agent having
-    /// answered `result`.
+    /// answered `result`: the one it had, `continued`, or a new one.
     fn session_open(
         &mut self,
         now: Now,
         chat: ChatId,
-        proc: Ticket,
+        (proc, continued): (Ticket, bool),
         session: AgentSessionId,
         result: &Value,
         out: &mut Vec<Directive<A, D>>,
@@ -472,6 +487,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         if let Some(note) = note {
             self.say(now, chat, note);
         }
+        self.given_opened(now, chat, continued);
         // What it offers, and the choices to send before any message.
         self.settings_opened(chat, result);
         self.mode_opened(chat, result);

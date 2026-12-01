@@ -984,7 +984,9 @@ fn a_restored_chat_is_given_its_tools_again_as_a_new_one_is() {
     );
     script.serving();
     script.restore(restore).0.expect("restoring");
-    let saved = saved(&mid_turn("claude"), Some("old"), 0);
+    let mut saved = saved(&mid_turn("claude"), Some("old"), 0);
+    // Its session was given what it's given now: it's told nothing of it.
+    saved.given = Some(super::given::record(&[CafTool::Write], &[]));
     let out = script.storage(1000, StorageEvent::Loaded(Box::new(saved)));
     assert_eq!(
         with(&out, "tool"),

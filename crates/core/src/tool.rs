@@ -291,13 +291,22 @@ pub struct GivenTool {
     /// opened: what [`Note::ToolsChanged`](crate::chat::Note::ToolsChanged)
     /// is said against, so it's said once a change.
     pub last: Fingerprint,
+    /// Whether it was served when the chat was last opened: one that
+    /// stopped being is said to be removed once, as the chat is next
+    /// opened, and kept, as the session still knows it.
+    pub served: bool,
 }
 
 impl GivenTool {
-    /// A tool first had as `first`, and last served as `last`.
+    /// A tool first had as `first`, and last served as `last`, as it's
+    /// served still.
     #[must_use]
     pub fn new(first: Fingerprint, last: Fingerprint) -> Self {
-        Self { first, last }
+        Self {
+            first,
+            last,
+            served: true,
+        }
     }
 }
 
@@ -316,6 +325,12 @@ pub struct GivenTools {
     /// Each tool, by the name it's served by (CAF's own, such as `Bash`,
     /// or the app's).
     pub tools: std::collections::BTreeMap<String, GivenTool>,
+    /// The session began before CAF kept what it was given, as a chat
+    /// saved by an older CAF did: what it first had isn't known, so each
+    /// tool's `first` is only what it was served when CAF began keeping
+    /// it, and the agent is told of every tool each time the session is
+    /// opened again, for the rest of its life.
+    pub first_unknown: bool,
 }
 
 /// A tool, as a note names it: by its name, as the agent calls it, and its
