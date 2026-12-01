@@ -159,7 +159,9 @@ The tool's input is its `Input` type: serde reads it from the model's
 JSON, and schemars describes it to the model, each field's doc comment as
 its description, and the type's own doc comment as the schema's. CAF
 serves that schema without its `$schema`, which says only which draft it
-is, or its `title`, the type's name, which tells the model nothing.
+is, or its `title`, the type's name, which tells the model nothing. Any
+title is left out, one given with `#[schemars(title = "…")]` too: the
+type's doc comment is where to describe the input to the model.
 `ToolSpec::schema` gives one of the app's own in its place, which must be
 an object's too.
 

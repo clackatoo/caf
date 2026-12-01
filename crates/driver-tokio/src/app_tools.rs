@@ -344,8 +344,9 @@ fn told(spec: &ToolSpec) -> AppToolSpec {
 /// `tool`'s input's schema, as schemars works it out: without `$schema`,
 /// which says only which draft it is, or its `title`, the Rust type's
 /// name, which tells the model nothing, and would make renaming the type
-/// a change to what the agent's shown. Its `description`, the type's doc
-/// comment, stays.
+/// a change to what the agent's shown. Any root `title` goes, one given
+/// with `#[schemars(title = "…")]` too. Its `description`, the type's doc
+/// comment, stays, and is where to describe the input to the model.
 fn schema_of<A: AppItem, T: AppTool<A>>(tool: &T) -> Value {
     let _ = tool;
     let mut schema = schemars::schema_for!(T::Input).to_value();
