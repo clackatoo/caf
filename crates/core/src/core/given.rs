@@ -263,9 +263,10 @@ pub(super) fn tools_note(
     for at in (0..lines.len()).rev() {
         rest[at] = rest[at + 1] + 1 + lines[at].len();
     }
-    // How long the note may be before what ends it if it's cut short.
+    // How long the note may be before what ends it if it's cut short: the
+    // ending after those changed is the longer.
     let total = changed.len() + removed.len();
-    let room = MOST_TOOLS_NOTE - more(total, false).len().max(more(total, true).len());
+    let room = MOST_TOOLS_NOTE - more(total, false).len();
     // The tools changed come before those removed: their definitions
     // matter more, as a call to a tool gone just fails. With tools
     // removed, those changed are fitted within the room left for what
@@ -301,9 +302,13 @@ pub(super) fn tools_note(
         note.push_str(end);
         return Some(note);
     }
-    // Too long even so: as many as fit, a tool that doesn't whole by its
-    // line, then how many more there are, among those removed if it's
-    // come to them.
+    // Too long even so: as many as fit, then how many more there are,
+    // among those removed if it's come to them. A tool given whole that
+    // didn't fit would have its line, but none can fail to today: one is
+    // given whole only if it fits with all before it and a line for each
+    // changed after it, within the room if tools were removed, and
+    // otherwise within the most, when nothing is cut. The line is a
+    // guard, should that change.
     let mut left = total;
     for (at, (text, line, tools)) in pieces.iter().enumerate() {
         let fits = |text: &String| note.len() + text.len() <= room;
@@ -587,5 +592,28 @@ mod tests {
         );
         assert_eq!(more(1, true), ", \u{2026}and 1 more tool.");
         assert_eq!(more(3, true), ", \u{2026}and 3 more tools.");
+    }
+
+    #[test]
+    fn every_tool_changed_is_named_when_one_was_removed_too() {
+        let gone = ["gone".to_owned()];
+        // Three tools given whole, then five only ever too long, each a
+        // line, and the note's length swept past its most.
+        for long in 10_300..10_700 {
+            let tools: Vec<Listed> = (0..8)
+                .map(|at| listed(&format!("t{at}"), if at < 3 { long } else { 5_000 }))
+                .collect();
+            let given = changed_and_gone(&tools, &gone);
+            let note = tools_note("Clips", Some(&given), &tools, str::to_owned).expect("a note");
+            assert!(note.len() <= MOST_TOOLS_NOTE, "{long}: {}", note.len());
+            for at in 0..8 {
+                assert!(
+                    note.contains(&format!("<tool name=\"t{at}\">"))
+                        || note.contains(&format!("`t{at}` changed")),
+                    "{long}: t{at} isn't named: {}",
+                    &note[note.len().saturating_sub(800)..]
+                );
+            }
+        }
     }
 }
