@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use caf_core::agent::{AgentSpec, EnvChange, SpawnCommand};
 use caf_core::change::Change;
-use caf_core::chat::{ChatState, ItemKind, Turn, TurnLife, UserMessage};
+use caf_core::chat::{ChatState, ItemKind, Starter, Turn, TurnLife, UserMessage};
 use caf_core::host::Host;
 use caf_core::ids::AgentName;
 use caf_core::profiles::{Builtin, ProfileChoice};
@@ -195,14 +195,20 @@ async fn ask(chat: &ChatHandle, text: &str) -> Turn {
     let mut watch = chat.watch();
     let turns = picture(chat).await.turns.len();
     chat.send(UserMessage::text(text)).await.unwrap();
+    // The turn this message started: CAF may insert a turn of its own
+    // before it, such as a note that the chat's tools changed.
+    let mine = |chat: &Chat| {
+        (chat.turns.iter().skip(turns))
+            .find(|turn| matches!(&turn.starter, Starter::User(message) if *message == UserMessage::text(text)))
+            .cloned()
+    };
     let mut streamed = 0;
     let done = until(chat, &mut watch, &mut streamed, text, |chat| {
-        chat.turns
-            .get(turns)
+        mine(chat)
             .is_some_and(|turn| turn.life != TurnLife::Waiting && turn.life != TurnLife::Running)
     })
     .await;
-    done.turns[turns].clone()
+    mine(&done).expect("the message's turn")
 }
 
 /// A chat with Claude saved in one run, and restored in the next, carries
