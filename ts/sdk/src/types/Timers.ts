@@ -79,6 +79,10 @@ save?: Duration,
  * them. Longer holds a chat's first message while a server that
  * never starts is waited for; shorter risks a slow one being left
  * out, with no one told. 2 min.
+ * Claude Code takes it as whole milliseconds, and at least 1, as it
+ * would read 0 as its own 30 s. It's also how long a request to one
+ * of the app's HTTP servers may take, a tool call's included, if it's
+ * longer than Claude Code's 60 s for each call.
  * Recordings made before it was added read as the default.
  */
 mcp_start?: Duration, };

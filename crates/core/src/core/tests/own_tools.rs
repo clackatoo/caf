@@ -38,6 +38,7 @@ fn stripped(prompt: &str) -> Value {
             "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
             "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
             "MCP_TIMEOUT": "120000",
+            "CLAUDE_CODE_MCP_STARTUP_WAIT_MS": "120000",
         },
         "extraArgs": { "disable-slash-commands": null },
     } } })

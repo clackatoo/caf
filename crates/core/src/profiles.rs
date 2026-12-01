@@ -1516,6 +1516,9 @@ fn claude_stripped(own: &str, instructions: Option<&str>, mcp_start: Duration) -
         Some(text) => format!("{own}\n\n{text}"),
         None => own.to_owned(),
     };
+    // In milliseconds, and at least 1: Claude Code reads 0 as unset, and
+    // waits its own 30 s.
+    let mcp_start = mcp_start.as_millis().max(1).to_string();
     json!({ "claudeCode": { "options": {
         // No built-in tools: the SDK passes `--tools ""`.
         "tools": [],
@@ -1543,9 +1546,16 @@ fn claude_stripped(own: &str, instructions: Option<&str>, mcp_start: Duration) -
             "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS": "1",
             "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
             "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
-            // In milliseconds. Not `MCP_TOOL_TIMEOUT`, which is each
-            // call's.
-            "MCP_TIMEOUT": mcp_start.as_millis().to_string(),
+            // How long a server may take to connect and list its tools.
+            // Not only that: for an HTTP server, each request, a tool
+            // call's included, may take the longer of this and
+            // `MCP_TOOL_TIMEOUT` (60 s), so a hung call there is cut off
+            // after this.
+            "MCP_TIMEOUT": mcp_start,
+            // How long the first request is held for them: Claude Code
+            // takes `MCP_TIMEOUT` only if this isn't set, as it may be in
+            // the user's environment, which the adapter passes on.
+            "CLAUDE_CODE_MCP_STARTUP_WAIT_MS": mcp_start,
         },
         "extraArgs": { "disable-slash-commands": null },
     } } })
@@ -1997,13 +2007,23 @@ pub(crate) mod tests {
     fn claude_waits_as_long_as_the_host_says_for_the_apps_mcp_servers_to_start() {
         let waits = |mcp_start| {
             let stripped = claude().stripped("Ours.", None, mcp_start);
-            stripped.expect("stripped")["claudeCode"]["options"]["env"]["MCP_TIMEOUT"].clone()
+            let env = &stripped.expect("stripped")["claudeCode"]["options"]["env"];
+            // The hold's own variable is set too, so the user's can't
+            // shorten it.
+            assert_eq!(
+                env["CLAUDE_CODE_MCP_STARTUP_WAIT_MS"], env["MCP_TIMEOUT"],
+                "{mcp_start:?}"
+            );
+            env["MCP_TIMEOUT"].clone()
         };
         assert_eq!(
             waits(crate::host::Timers::default().mcp_start),
             json!("120000")
         );
         assert_eq!(waits(Duration::from_millis(4500)), json!("4500"));
+        // Claude Code reads 0 as unset, which is its own 30 s.
+        assert_eq!(waits(Duration::ZERO), json!("1"));
+        assert_eq!(waits(Duration::from_micros(300)), json!("1"));
     }
 
     #[test]

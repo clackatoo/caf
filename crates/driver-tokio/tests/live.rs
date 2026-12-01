@@ -1521,8 +1521,10 @@ async fn claude_waits_for_an_mcp_server_slow_to_start() {
         name: "slow".into(),
         command,
     }];
+    // From before the chat opens, as Claude Code starts its wait for the
+    // server as it starts, not when the message is sent.
+    let opened = std::time::Instant::now();
     let chat = caf.open_chat(open).await.unwrap();
-    let asked = std::time::Instant::now();
     let turn = ask(
         &chat,
         "Call your slow_word tool, then reply with just the word it gave you.",
@@ -1530,7 +1532,7 @@ async fn claude_waits_for_an_mcp_server_slow_to_start() {
     .await;
     assert_eq!(turn.life, TurnLife::Finished, "{turn:#?}");
     // The first request waited for the server.
-    assert!(asked.elapsed() >= LATE, "{:?}", asked.elapsed());
+    assert!(opened.elapsed() >= LATE, "{:?}", opened.elapsed());
 
     let call = (turn.items.iter())
         .find_map(|item| match &item.kind {
