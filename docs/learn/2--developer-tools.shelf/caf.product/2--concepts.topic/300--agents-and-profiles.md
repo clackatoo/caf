@@ -99,7 +99,8 @@ The same limit is also how long Claude Code waits to connect to a
 server, and, for an HTTP server, how long each request to it may take,
 a tool call's included, when that's longer than Claude Code's own 60
 seconds for a tool call. So with the default, a tool call to one of your
-HTTP servers that hangs is cut off after 2 minutes, not 60 seconds.
+HTTP servers that hangs before answering is cut off after 2 minutes, not
+60 seconds.
 
 Each session starts in the agent's ordinary permission mode, in which it
 asks before using a tool not yet allowed. Claude's adapter would start it
