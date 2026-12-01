@@ -302,17 +302,17 @@ describe('items', () => {
   const trim = { name: 'trim_clip', title: 'Trim a clip' }
   const count = { name: 'word_count', title: 'Count the words' }
   const bash = { name: 'Bash', title: 'Run a command' }
-  const render = { name: 'render', title: 'Render a scene' }
+  const renderScene = { name: 'render', title: 'Render a scene' }
   it.each([
-    [[trim], [], "This chat's tools changed since it began: Trim a clip changed. The agent has been told."],
-    [[trim, count], [], "This chat's tools changed since it began: Trim a clip and Count the words changed. The agent has been told."],
+    [[trim], [], "This chat's tools changed since it was last open: Trim a clip changed. The agent has been told."],
+    [[trim, count], [], "This chat's tools changed since it was last open: Trim a clip and Count the words changed. The agent has been told."],
     [
       [trim, count, bash],
-      [render],
-      "This chat's tools changed since it began: Trim a clip, Count the words and Run a command changed, and Render a scene was removed. The agent has been told.",
+      [renderScene],
+      "This chat's tools changed since it was last open: Trim a clip, Count the words and Run a command changed, and Render a scene was removed. The agent has been told.",
     ],
-    [[], [render], "This chat's tools changed since it began: Render a scene was removed. The agent has been told."],
-    [[], [render, trim], "This chat's tools changed since it began: Render a scene and Trim a clip were removed. The agent has been told."],
+    [[], [renderScene], "This chat's tools changed since it was last open: Render a scene was removed. The agent has been told."],
+    [[], [renderScene, trim], "This chat's tools changed since it was last open: Render a scene and Trim a clip were removed. The agent has been told."],
   ])('says the tools changed: %j, %j removed', (changed, removed, says) => {
     const note = { type: 'ToolsChanged', value: { changed, removed } }
     expect(noteText(note as never)).toBe(says)

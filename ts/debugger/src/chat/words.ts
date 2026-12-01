@@ -212,7 +212,7 @@ export function noteText(note: DeepReadonly<Note>): string {
   }
 }
 
-/** "This chat's tools changed since it began: *A* changed, and *B* was removed. The agent has been told." */
+/** "This chat's tools changed since it was last open: *A* changed, and *B* was removed. The agent has been told." */
 function toolsChangedText(
   changed: DeepReadonly<ToolNamed[]>,
   removed: DeepReadonly<ToolNamed[]>,
@@ -224,7 +224,7 @@ function toolsChangedText(
   if (removed.length > 0) {
     parts.push(`${list(removed.map((tool) => tool.title))} ${removed.length > 1 ? 'were' : 'was'} removed`)
   }
-  return `This chat's tools changed since it began: ${parts.join(', and ')}. The agent has been told.`
+  return `This chat's tools changed since it was last open: ${parts.join(', and ')}. The agent has been told.`
 }
 
 /** A run of a note's text: the agent's own id for a choice is shown in a monospace font. */

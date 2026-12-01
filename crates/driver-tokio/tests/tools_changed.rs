@@ -23,6 +23,9 @@ use common::{Dir, PATIENCE, config_for, end_turn, host, picture, prompt, say, un
 /// The shelf the chat is kept on.
 const SHELF: &str = "work";
 
+/// What the app tells the agent, in the run that gives it instructions.
+const APP_SAYS: &str = "Trim only the clips the user names.";
+
 /// Version 1's input to trim_clip.
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 struct ClipV1 {
@@ -100,25 +103,31 @@ fn first_script(dir: &Dir) -> PathBuf {
     steps.extend([
         json!({"wait": {"method": "session/new"}}),
         json!({"respond": {"result": {"sessionId": "s1"}}}),
-        json!({"mcp_start": {"discover": true, "expect": {"result": {"serverInfo": {"name": "caf"}}}, "timeout": 30000}}),
-        json!({"mcp_list": {"expect": ["Read", "TaskStop", "trim_clip"], "timeout": 30000}}),
-        prompt(),
-        say("s1", "Hello there"),
-        end_turn(),
     ]);
+    steps.extend(listing());
+    steps.extend([prompt(), say("s1", "Hello there"), end_turn()]);
     dir.script("first.jsonl", &steps)
 }
 
-/// A later run's adapter: resumes `s1`, and answers one prompt.
+/// Starts CAF's server and lists its tools, as Claude does as a session
+/// opens, new or resumed.
+fn listing() -> [Value; 2] {
+    [
+        json!({"mcp_start": {"discover": true, "expect": {"result": {"serverInfo": {"name": "caf"}}}, "timeout": 30000}}),
+        json!({"mcp_list": {"expect": ["Read", "TaskStop", "trim_clip"], "timeout": 30000}}),
+    ]
+}
+
+/// A later run's adapter: resumes `s1`, lists CAF's tools, and answers one
+/// prompt.
 fn resuming_script(dir: &Dir, run: u32) -> PathBuf {
     let mut steps = claude_handshake();
     steps.extend([
         json!({"wait": {"method": "session/resume", "expect": {"params": {"sessionId": "s1"}}}}),
         json!({"respond": {"result": {}}}),
-        prompt(),
-        say("s1", "Again"),
-        end_turn(),
     ]);
+    steps.extend(listing());
+    steps.extend([prompt(), say("s1", "Again"), end_turn()]);
     dir.script(&format!("resuming-{run}.jsonl"), &steps)
 }
 
@@ -129,6 +138,20 @@ fn record(dir: &Dir, run: u32) -> Vec<Value> {
     (text.lines())
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
+}
+
+/// The tool `name` as CAF's server listed it to the fake of run `run`.
+fn listed(dir: &Dir, run: u32, name: &str) -> Value {
+    let tools = (record(dir, run).iter())
+        .find_map(|line| {
+            line["mcp_received"]["message"]["result"]["tools"]
+                .as_array()
+                .cloned()
+        })
+        .unwrap_or_else(|| panic!("the fake of run {run} listed its tools"));
+    (tools.into_iter())
+        .find(|tool| tool["name"] == name)
+        .unwrap_or_else(|| panic!("{name} was listed in run {run}"))
 }
 
 /// Run `run` of CAF, with version `version` of the app's tools and the
@@ -169,9 +192,16 @@ async fn send(chat: &ChatHandle, text: &str) -> Chat {
 
 /// Restores `chat` in run `run`, with version `version` of the app's
 /// tools, sends it a message, and shuts down: the chat as it was then.
-async fn restored(dir: &Dir, chat: ChatId, run: u32, version: u32) -> Chat {
+async fn restored(
+    dir: &Dir,
+    chat: ChatId,
+    run: u32,
+    version: u32,
+    instructions: Option<&str>,
+) -> Chat {
     let (caf, running) = start(dir, run, version, &resuming_script(dir, run));
-    let restore = RestoreChat::new(chat, Shelf(SHELF.into())).with_tools(tools());
+    let mut restore = RestoreChat::new(chat, Shelf(SHELF.into())).with_tools(tools());
+    restore.instructions = instructions.map(str::to_owned);
     let handle = caf.restore(restore).await.unwrap();
     let now = send(&handle, "Again").await;
     assert_no_check_failed(dir, run);
@@ -265,37 +295,33 @@ async fn a_restored_chat_whose_app_tool_changed_tells_the_agent_and_the_user() {
         "nor does its agent: {}",
         system_prompt(&dir, 1)
     );
-    let listed: Vec<Value> = (record(&dir, 1).iter())
-        .find_map(|line| {
-            line["mcp_received"]["message"]["result"]["tools"]
-                .as_array()
-                .cloned()
-        })
-        .expect("the agent listed its tools");
     let given = saved(&dir, id)
         .given
         .expect("what the session was given is kept");
     let names: Vec<&str> = given.tools.keys().map(String::as_str).collect();
     assert_eq!(names, ["Read", "TaskStop", "trim_clip"]);
-    for tool in &listed {
-        let name = tool["name"].as_str().unwrap();
+    for name in names {
         let kept = &given.tools[name];
-        assert_eq!(
-            kept.first,
-            mcp::fingerprint(tool),
-            "{name} as it was listed"
-        );
+        let print = mcp::fingerprint(&listed(&dir, 1, name));
+        assert_eq!(kept.first, print, "{name} as it was listed");
         assert_eq!(kept.last, kept.first, "{name}");
     }
 
-    // Run 2, with version 2: the agent is given trim_clip as it is now,
+    // Run 2, with version 2, and instructions of the app's: the agent is
+    // given trim_clip as it is now, between CAF's paragraph and the app's,
     // and the user told it changed.
-    let second = restored(&dir, id, 2, 2).await;
+    let second = restored(&dir, id, 2, 2, Some(APP_SAYS)).await;
     let prompt = system_prompt(&dir, 2);
+    let note = "The tools caf-test gives you have changed since this conversation began.";
+    let at = |text: &str| {
+        (prompt.find(text)).unwrap_or_else(|| panic!("{text:?} is in the prompt: {prompt}"))
+    };
+    assert_eq!(at("You are working inside caf-test"), 0, "CAF's own first");
     assert!(
-        prompt.contains("The tools caf-test gives you have changed since this conversation began."),
-        "{prompt}"
+        at("Answer in Markdown.") < at(note) && at(note) < at(APP_SAYS),
+        "CAF's paragraph, then the note, then the app's: {prompt}"
     );
+    assert!(prompt.ends_with(APP_SAYS), "{prompt}");
     assert_eq!(told_of_trim(&prompt), Some(trim_now(2)), "{prompt}");
     assert_ne!(trim_now(2), trim_now(1), "version 2 differs");
     assert!(
@@ -309,24 +335,30 @@ async fn a_restored_chat_whose_app_tool_changed_tells_the_agent_and_the_user() {
     let trim = &given.tools["trim_clip"];
     assert_eq!(
         trim.first,
-        mcp::fingerprint(
-            listed
-                .iter()
-                .find(|tool| tool["name"] == "trim_clip")
-                .unwrap()
-        ),
+        mcp::fingerprint(&listed(&dir, 1, "trim_clip")),
         "what the session first had stays"
     );
-    assert_ne!(trim.last, trim.first, "what it was served last moves on");
+    assert_eq!(
+        trim.last,
+        mcp::fingerprint(&listed(&dir, 2, "trim_clip")),
+        "what it was served last is version 2, as it was listed"
+    );
+    assert_ne!(trim.last, trim.first, "version 2 differs");
 
     // Run 3, with version 2 still: the agent is told again, as it holds
     // version 1 still, but the user isn't, as nothing changed since.
-    let third = restored(&dir, id, 3, 2).await;
+    let third = restored(&dir, id, 3, 2, None).await;
     let prompt = system_prompt(&dir, 3);
     assert_eq!(told_of_trim(&prompt), Some(trim_now(2)), "{prompt}");
     assert_eq!(
         tools_changed(&third),
         [(changed, Vec::new())],
         "only the note said before"
+    );
+    let given = saved(&dir, id).given.expect("kept");
+    assert_eq!(
+        given.tools["trim_clip"].last,
+        mcp::fingerprint(&listed(&dir, 3, "trim_clip")),
+        "{given:#?}"
     );
 }

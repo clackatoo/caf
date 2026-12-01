@@ -157,9 +157,13 @@ a `ToolError`:
 
 The tool's input is its `Input` type: serde reads it from the model's
 JSON, and schemars describes it to the model, each field's doc comment as
-its description. CAF serves that schema without its `$schema`, which says
-only which draft it is. `ToolSpec::schema` gives one of the app's own in
-its place, which must be an object's too.
+its description, and the type's own doc comment as the schema's. CAF
+serves that schema without its `$schema`, which says only which draft it
+is, or its `title`, the type's name, which tells the model nothing. Any
+title is left out, one given with `#[schemars(title = "…")]` too: the
+type's doc comment is where to describe the input to the model.
+`ToolSpec::schema` gives one of the app's own in its place, which must be
+an object's too.
 
 A description is the model's only guide to the tool, so it says what the
 tool does and when to use it. Agents cut one longer than 4,096
@@ -224,14 +228,19 @@ So CAF tells it. With each saved chat, CAF keeps what its agent's session
 was shown of every tool CAF serves it, CAF's own and yours: a fingerprint
 of each tool's definition, exactly as it was listed to the agent, its name,
 title, description, schema and hints. Anything the agent is shown counts,
-a hint turned on included. As a restored chat's session is carried on, CAF
+a hint turned on included, and a doc comment edited on the input's type
+or one of its fields, as each is in the schema. Renaming the input's type
+doesn't, as its name isn't; renaming a type of one of its fields does, as
+the schema names those. As a restored chat's session is carried on, CAF
 compares each tool it serves with what the session first had of it, and
 if any differ, says so in the instructions it opens the session with,
 after CAF's own and before yours:
 
 ```text
 The tools framewright gives you have changed since this conversation began. The definitions of them you were shown earlier in this conversation are out of date: use the ones below instead, even where they disagree with what you saw before, and don't tell the user something is unavailable because an earlier definition lacked it.
+
 <tool name="mcp__caf__trim_clip">{"title":"Trim a clip","description":"Trims a clip to a length in seconds, or to a marker.","inputSchema":{…}}</tool>
+
 These tools are no longer available, so don't call them: mcp__caf__render.
 ```
 
@@ -242,6 +251,8 @@ These tools are no longer available, so don't call them: mcp__caf__render.
   line, so the agent doesn't call it.
 - **A tool new to the session** isn't in the note: the agent is listed it
   as the session resumes, and had no older definition of it to go by.
+- **A tool changed back** to what the session began with isn't in it
+  either, as what the agent holds is right again.
 - **The note is given every time** the session is carried on, not just
   the first: it's in the instructions, which the agent doesn't keep, so a
   tool that changed once is told of each time, until the chat's session
@@ -249,16 +260,15 @@ These tools are no longer available, so don't call them: mcp__caf__render.
 - **A new session** is shown the tools as they are, and gets no note: a
   new chat, or one whose session was lost, stuck or couldn't be carried on.
   What CAF keeps starts again from what that session is shown.
-- **At most 32 KB:** tools are given whole, in order, while they fit, and
+- **At most 32 KiB:** tools are given whole, in order, while they fit, and
   each one after gets a line of its own: *`mcp__caf__render` changed, and
   its current definition was too long to include here: its input may
   differ from what you saw.*
 
 CAF's own tools count as yours do: a new CAF whose Read says more, or a
 chat given Edit that it wasn't before, which changes what Bash says of
-editing files, is told of the same way. An agent that doesn't keep its
-tools' definitions in its session, as Claude does, isn't told: it reads
-them afresh.
+editing files, is told of the same way. CAF takes every agent to keep
+its tools' definitions in its session, as Claude does.
 
 The user is told too, once for each change: a restored chat whose tools
 changed since it was last opened says so as its session is carried on,

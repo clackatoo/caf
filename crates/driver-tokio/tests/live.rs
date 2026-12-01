@@ -1267,13 +1267,15 @@ async fn claude_calls_the_apps_own_tool() {
 }
 
 /// A chat with Claude saved while the app's tool had operations `a` and
-/// `b`, and restored once a new version of the app adds `c`: Claude still
-/// holds the first definition in its session, so it's told the tool
-/// changed, and calls `c` when asked to. Without the note it says there's
-/// no such operation.
+/// `b`, and restored once a new version of the app adds `c`, and a tool,
+/// `secret_hue`: Claude still holds the first definition in its session,
+/// so it's told the tool changed, and calls `c` when asked to. Without the
+/// note it says there's no such operation. The new tool isn't in the note,
+/// as the session has no older definition of it: Claude calls it from
+/// what it's listed as the session resumes.
 ///
 /// ```text
-/// cargo test -p caf-driver-tokio --test live changed -- --ignored
+/// cargo test -p caf-driver-tokio --test live after_a_restore -- --ignored
 /// ```
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs a signed-in Claude, and spends usage"]
@@ -1321,6 +1323,14 @@ async fn claude_calls_what_the_apps_tool_does_now_after_a_restore() {
         op: OpV2,
     }
 
+    /// What version 2's new tool is given.
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    struct Hue {
+        /// What the hue is for.
+        #[allow(dead_code)] // only asked for
+        what: String,
+    }
+
     let folder = std::env::temp_dir().join(format!("caf-live-changed-{}", std::process::id()));
     let served = std::env::temp_dir().join(format!("caf-lc-{}", std::process::id()));
     let mut folders = Folders(Vec::new());
@@ -1347,11 +1357,10 @@ async fn claude_calls_what_the_apps_tool_does_now_after_a_restore() {
         .await
         .expect("shutting down");
     };
-    let tools = || Tools::caf([]).and_app(["edit_project"]);
-    let called = |turn: &Turn| {
+    let called = |turn: &Turn, name: &str| {
         (turn.items.iter())
             .filter_map(|item| match &item.kind {
-                ItemKind::Tool(call) if call.origin == Origin::App("edit_project".into()) => {
+                ItemKind::Tool(call) if call.origin == Origin::App(name.into()) => {
                     Some(call.clone())
                 }
                 _ => None,
@@ -1373,7 +1382,8 @@ async fn claude_calls_what_the_apps_tool_does_now_after_a_restore() {
         )
         .unwrap();
     let (caf, running) = start(v1);
-    let mut open = OpenChat::new("claude", &folder).with_tools(tools());
+    let mut open =
+        OpenChat::new("claude", &folder).with_tools(Tools::caf([]).and_app(["edit_project"]));
     open.shelf = Some(shelf.clone());
     let chat = caf.open_chat(open).await.unwrap();
     let id = chat.id;
@@ -1383,11 +1393,15 @@ async fn claude_calls_what_the_apps_tool_does_now_after_a_restore() {
     )
     .await;
     assert_eq!(first.life, TurnLife::Finished, "{first:#?}");
-    assert!(!called(&first).is_empty(), "it used version 1: {first:#?}");
+    assert!(
+        !called(&first, "edit_project").is_empty(),
+        "it used version 1: {first:#?}"
+    );
     drop(chat);
     stop(caf, running).await;
 
-    // Version 2 adds c, which the session's first definition lacks.
+    // Version 2 adds c, which the session's first definition lacks, and a
+    // tool the session never had.
     let v2 = AppTools::new()
         .with(
             tool("edit_project", |_call, input: EditV2| async move {
@@ -1400,26 +1414,43 @@ async fn claude_calls_what_the_apps_tool_does_now_after_a_restore() {
             .called("Edit the project")
             .describe("Edits the project, by the operation given."),
         )
+        .unwrap()
+        .with(
+            tool("secret_hue", |_call, _input: Hue| async move {
+                Done::answer("The secret hue is vermilion.")
+            })
+            .called("Tell the secret hue")
+            .describe("Tells whoever asks the secret hue.")
+            .read_only(),
+        )
         .unwrap();
     let (caf, running) = start(v2);
     let chat = caf
-        .restore(RestoreChat::new(id, shelf).with_tools(tools()))
+        .restore(
+            RestoreChat::new(id, shelf)
+                .with_tools(Tools::caf([]).and_app(["edit_project", "secret_hue"])),
+        )
         .await
         .unwrap();
     let asked = ask(
         &chat,
-        "Call your edit_project tool with op \"c\". Then reply with just the release's name it gives.",
+        "Call your edit_project tool with op \"c\", and your secret_hue tool. Then reply with \
+         just the release's name and the hue they give.",
     )
     .await;
     assert_eq!(asked.life, TurnLife::Finished, "{asked:#?}");
-    let calls = called(&asked);
     assert!(
-        (calls.iter()).any(|call| call.status == ToolStatus::Done
+        (called(&asked, "edit_project").iter()).any(|call| call.status == ToolStatus::Done
             && call.input.as_ref().is_some_and(|input| input["op"] == "c")),
         "it called operation c: {asked:#?}"
     );
     assert!(
-        words(&asked).to_lowercase().contains("periwinkle"),
+        (called(&asked, "secret_hue").iter()).any(|call| call.status == ToolStatus::Done),
+        "it called the new tool: {asked:#?}"
+    );
+    let said = words(&asked).to_lowercase();
+    assert!(
+        said.contains("periwinkle") && said.contains("vermilion"),
         "{asked:#?}"
     );
     let restored = picture(&chat).await;
