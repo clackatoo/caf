@@ -157,9 +157,11 @@ a `ToolError`:
 
 The tool's input is its `Input` type: serde reads it from the model's
 JSON, and schemars describes it to the model, each field's doc comment as
-its description. CAF serves that schema without its `$schema`, which says
-only which draft it is. `ToolSpec::schema` gives one of the app's own in
-its place, which must be an object's too.
+its description, and the type's own doc comment as the schema's. CAF
+serves that schema without its `$schema`, which says only which draft it
+is, or its `title`, the type's name, which tells the model nothing.
+`ToolSpec::schema` gives one of the app's own in its place, which must be
+an object's too.
 
 A description is the model's only guide to the tool, so it says what the
 tool does and when to use it. Agents cut one longer than 4,096
@@ -224,7 +226,10 @@ So CAF tells it. With each saved chat, CAF keeps what its agent's session
 was shown of every tool CAF serves it, CAF's own and yours: a fingerprint
 of each tool's definition, exactly as it was listed to the agent, its name,
 title, description, schema and hints. Anything the agent is shown counts,
-a hint turned on included. As a restored chat's session is carried on, CAF
+a hint turned on included, and a doc comment edited on the input's type
+or one of its fields, as each is in the schema. Renaming the input's type
+doesn't, as its name isn't; renaming a type of one of its fields does, as
+the schema names those. As a restored chat's session is carried on, CAF
 compares each tool it serves with what the session first had of it, and
 if any differ, says so in the instructions it opens the session with,
 after CAF's own and before yours:

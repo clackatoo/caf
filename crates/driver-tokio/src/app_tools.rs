@@ -342,12 +342,16 @@ fn told(spec: &ToolSpec) -> AppToolSpec {
 }
 
 /// `tool`'s input's schema, as schemars works it out: without `$schema`,
-/// which says only which draft it is.
+/// which says only which draft it is, or its `title`, the Rust type's
+/// name, which tells the model nothing, and would make renaming the type
+/// a change to what the agent's shown. Its `description`, the type's doc
+/// comment, stays.
 fn schema_of<A: AppItem, T: AppTool<A>>(tool: &T) -> Value {
     let _ = tool;
     let mut schema = schemars::schema_for!(T::Input).to_value();
     if let Value::Object(fields) = &mut schema {
         fields.remove("$schema");
+        fields.remove("title");
     }
     schema
 }
@@ -785,7 +789,6 @@ mod tests {
         assert_eq!(
             schema,
             json!({
-                "title": "Trim",
                 "description": "A clip to trim, as a tool's input.",
                 "type": "object",
                 "properties": {
@@ -808,6 +811,32 @@ mod tests {
                 },
                 "required": ["clip", "seconds"],
             })
+        );
+    }
+
+    #[test]
+    fn an_input_type_renamed_has_the_same_schema() {
+        /// A clip to trim, as a tool's input.
+        #[derive(Deserialize, JsonSchema)]
+        struct Clipping {
+            /// The clip to trim.
+            clip: u64,
+            /// Its new length, in seconds.
+            seconds: f64,
+            /// Whether to fade it out.
+            #[serde(default)]
+            #[allow(dead_code)] // only its schema is looked at
+            fade: Option<bool>,
+        }
+        let renamed = tool("trim_clip", |_call, input: Clipping| async move {
+            Done::<Trimmed>::answer(format!("Trimmed clip {} to {}s", input.clip, input.seconds))
+        });
+        let schema = |tools: AppTools<Trimmed>| tools.spec("trim_clip").unwrap().schema.clone();
+        // The type's name tells the model nothing, so renaming it is no
+        // change to what the agent's shown.
+        assert_eq!(
+            schema(AppTools::new().with(renamed).unwrap()),
+            schema(AppTools::new().with(trim()).unwrap())
         );
     }
 
