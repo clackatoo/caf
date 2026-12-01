@@ -318,3 +318,18 @@ fn a_location_is_a_path_and_perhaps_a_line() {
     );
     assert_eq!(super::Location::new("/work/a.rs", None).line, None);
 }
+
+#[test]
+fn a_record_written_without_what_was_added_to_it_reads_as_served_and_known() {
+    let print = "a".repeat(64);
+    let given: super::GivenTools = serde_json::from_value(json!({
+        "tools": { "Bash": { "first": print, "last": print } },
+    }))
+    .expect("it reads");
+    assert!(!given.first_unknown);
+    assert!(given.tools["Bash"].served);
+    assert_eq!(
+        given.tools["Bash"],
+        super::GivenTool::new(super::Fingerprint(print.clone()), super::Fingerprint(print))
+    );
+}

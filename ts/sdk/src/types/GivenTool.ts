@@ -19,6 +19,7 @@ last: Fingerprint,
 /**
  * Whether it was served when the chat was last opened: one that
  * stopped being is said to be removed once, as the chat is next
- * opened, and kept, as the session still knows it.
+ * opened, and kept, as the session still knows it. A record written
+ * without it reads as served.
  */
 served: boolean, };

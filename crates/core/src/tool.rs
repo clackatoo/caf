@@ -293,8 +293,15 @@ pub struct GivenTool {
     pub last: Fingerprint,
     /// Whether it was served when the chat was last opened: one that
     /// stopped being is said to be removed once, as the chat is next
-    /// opened, and kept, as the session still knows it.
+    /// opened, and kept, as the session still knows it. A record written
+    /// without it reads as served.
+    #[serde(default = "served")]
     pub served: bool,
+}
+
+/// What [`GivenTool::served`] reads as if it isn't written.
+fn served() -> bool {
+    true
 }
 
 impl GivenTool {
@@ -329,7 +336,9 @@ pub struct GivenTools {
     /// saved by an older CAF did: what it first had isn't known, so each
     /// tool's `first` is only what it was served when CAF began keeping
     /// it, and the agent is told of every tool each time the session is
-    /// opened again, for the rest of its life.
+    /// opened again, for the rest of its life. A record written without it
+    /// reads as known.
+    #[serde(default)]
     pub first_unknown: bool,
 }
 

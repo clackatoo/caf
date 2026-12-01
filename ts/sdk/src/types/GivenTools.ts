@@ -22,6 +22,7 @@ tools: { [key in string]: GivenTool },
  * saved by an older CAF did: what it first had isn't known, so each
  * tool's `first` is only what it was served when CAF began keeping
  * it, and the agent is told of every tool each time the session is
- * opened again, for the rest of its life.
+ * opened again, for the rest of its life. A record written without it
+ * reads as known.
  */
 first_unknown: boolean, };

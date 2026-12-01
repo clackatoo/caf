@@ -729,7 +729,7 @@ impl ProfileChoice {
     /// session began with for the session's life, so it's told as its
     /// session is opened again of those CAF serves differently now. Claude
     /// Code does; an agent that lists its tools afresh each time needn't
-    /// be told, but one isn't known yet, so every profile says yes.
+    /// be told, but one isn't known yet, so every real profile says yes.
     pub(crate) fn keeps_tool_definitions(&self) -> bool {
         match self {
             Self::Builtin(Builtin::ClaudeAgentAcp) => true,

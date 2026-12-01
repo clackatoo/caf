@@ -226,24 +226,32 @@ struct Reopened {
     saved: Saved,
     /// What was written of it from as its session opened.
     writes: Vec<Value>,
+    /// The core it was restored to, and its adapter's process.
+    run: (Script, u64),
 }
 
 /// `saved` restored on a run serving `app`, given all of it, a message
 /// sent, and its session continued: the test's conformance fixture.
 fn reopened(saved: Saved, app: &[AppToolSpec]) -> Reopened {
-    reopened_as(saved, app, true, false)
+    reopened_as(saved, app, tools(app), (true, false))
 }
 
 /// The same, restored again, writing no fixture.
 fn reopened_again(saved: Saved, app: &[AppToolSpec]) -> Reopened {
-    reopened_as(saved, app, false, false)
+    reopened_as(saved, app, tools(app), (false, false))
 }
 
-/// `saved` restored as [`reopened`] does, its core writing the test's
-/// conformance fixture if `fixtures`. If `settled`, it's written whole in
-/// this run before the message is sent, as a restored chat's second write
-/// is: what changes as its session opens is then added to its journal.
-fn reopened_as(saved: Saved, app: &[AppToolSpec], fixtures: bool, settled: bool) -> Reopened {
+/// `saved` restored as [`reopened`] does, but given `given`, its core
+/// writing the test's conformance fixture if `fixtures`. If `settled`,
+/// it's written whole in this run before the message is sent, as a
+/// restored chat's second write is: what changes as its session opens is
+/// then added to its journal.
+fn reopened_as(
+    saved: Saved,
+    app: &[AppToolSpec],
+    given: Tools,
+    (fixtures, settled): (bool, bool),
+) -> Reopened {
     let mut script = Script::new(host());
     if !fixtures {
         script.without_fixtures();
@@ -251,7 +259,7 @@ fn reopened_as(saved: Saved, app: &[AppToolSpec], fixtures: bool, settled: bool)
     let mut serving = super::serving();
     serving.app_tools = app.to_vec();
     script.event(Event::Serving(serving));
-    let mut restore = RestoreChat::new(CHAT, Shelf(SHELF.to_owned())).with_tools(tools(app));
+    let mut restore = RestoreChat::new(CHAT, Shelf(SHELF.to_owned())).with_tools(given);
     restore.instructions = Some(APPS.to_owned());
     let (restoring, out) = script.restore(restore);
     restoring.expect("restoring");
@@ -295,6 +303,7 @@ fn reopened_as(saved: Saved, app: &[AppToolSpec], fixtures: bool, settled: bool)
         notes,
         saved: kept,
         writes,
+        run: (script, proc),
     }
 }
 
@@ -556,7 +565,7 @@ fn given_entries(writes: &[Value]) -> Vec<Value> {
 
 #[test]
 fn what_the_session_was_given_is_added_to_the_journal_as_it_changes() {
-    let again = reopened_as(begun(&v1()), &v2(), false, true);
+    let again = reopened_as(begun(&v1()), &v2(), tools(&v2()), (false, true));
     // Added to the journal, not only written whole.
     assert!(
         (again.writes.iter()).all(|write| write["type"] == "Append"),
@@ -570,10 +579,67 @@ fn what_the_session_was_given_is_added_to_the_journal_as_it_changes() {
     assert_eq!(trim["last"], json!(print_of(&v2()[1]).0));
 
     // Nothing changed, nothing of it is added.
-    let same = reopened_as(begun(&v1()), &v1(), false, true);
+    let same = reopened_as(begun(&v1()), &v1(), tools(&v1()), (false, true));
     assert!(
         (same.writes.iter()).any(|write| write["type"] == "Append"),
         "it's written"
     );
     assert_eq!(given_entries(&same.writes), [] as [Value; 0]);
+}
+
+#[test]
+fn a_tool_served_again_after_it_was_removed_is_said_to_have_changed() {
+    let fewer = vec![v1()[1].clone()];
+    let gone = reopened(begun(&v1()), &fewer);
+    let back = reopened_again(gone.saved, &v1());
+    // The session has it as it began: the agent needn't be told.
+    assert_eq!(back.prompt, format!("{}\n\n{APPS}", own(&v1())));
+    assert_eq!(back.notes, [tools_changed(&["word_count"], &[])]);
+    assert!(back.saved.given.expect("kept").tools["word_count"].served);
+}
+
+#[test]
+fn a_session_opened_again_in_the_same_run_is_told_again_and_the_user_isnt() {
+    use crate::event::{AgentEvent, Exit};
+    let again = reopened(begun(&v1()), &v2());
+    assert_eq!(again.notes, [tools_changed(&["trim_clip"], &[])]);
+    let (mut script, proc) = again.run;
+    let said = notes(&script).len();
+    // Its adapter dies, and the next message starts another.
+    script.agent(proc, AgentEvent::Exited(Exit::Code(1)));
+    script.agent(proc, AgentEvent::OutputClosed);
+    script.agent(proc, AgentEvent::Group { empty: true });
+    let out = script.send(CHAT, "And again").1;
+    let next = with(&out, "start")[0]["start"].as_u64().expect("a process");
+    let init = sent(&out, "initialize")["id"].as_u64().expect("an id");
+    let out = script.answers(next, init, &claude_init());
+    let resume = sent(&out, "session/resume");
+    assert_eq!(
+        resume["params"]["_meta"]["claudeCode"]["options"]["systemPrompt"],
+        again.prompt.as_str()
+    );
+    let id = resume["id"].as_u64().expect("an id");
+    script.answers(next, id, &json!({ "modes": default_modes() }));
+    let notes = notes(&script);
+    assert_eq!(notes.len(), said, "no new note: {notes:#?}");
+}
+
+#[test]
+fn one_of_cafs_own_tools_removed_is_named_by_its_listed_title() {
+    let app = v1();
+    let without = Tools::none().and_app(app.iter().map(|tool| tool.name.clone()));
+    let again = reopened_as(begun(&app), &app, without, (false, false));
+    assert!(
+        again
+            .prompt
+            .contains("These tools are no longer available, so don't call them: mcp__caf__Read."),
+        "{}",
+        again.prompt
+    );
+    assert_eq!(
+        again.notes,
+        [json!({ "type": "ToolsChanged", "value": {
+            "changed": [], "removed": [{ "name": "Read", "title": "Read file" }],
+        } })]
+    );
 }

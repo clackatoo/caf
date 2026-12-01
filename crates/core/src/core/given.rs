@@ -191,12 +191,17 @@ fn merged(given: &mut GivenTools, listed: &[Listed]) -> (Vec<ToolNamed>, Vec<Str
 /// (`listed`) whose definitions differ from those it began with (as
 /// `given` says), each whole, and those it had and isn't served now. If
 /// it isn't known what the session was given, every tool it's served,
-/// said to perhaps have changed. Each tool is named as the agent calls it
-/// (`name`). `None` if nothing changed.
+/// said to perhaps have changed: as of a chat saved before CAF kept it, or
+/// a session the app continues itself
+/// ([`SessionChoice::Continue`](crate::SessionChoice::Continue)),
+/// which may never have had CAF's tools at all. Each tool is named as the
+/// agent calls it (`name`). `None` if nothing changed.
 ///
-/// At most [`MOST_TOOLS_NOTE`] long: tools are given whole, in the order
-/// they're listed, while they fit with a line for each of the rest, and
-/// the rest each have that line.
+/// Never longer than [`MOST_TOOLS_NOTE`]: tools are given whole, in the
+/// order they're listed, while they fit with a line for each of the rest,
+/// and the rest each have that line; then the names of those removed. If
+/// even so it's too long, it says as many as fit, in that order, and how
+/// many more there are.
 pub(super) fn tools_note(
     host: &str,
     given: Option<&GivenTools>,
@@ -231,14 +236,6 @@ pub(super) fn tools_note(
          the ones below instead, even where they disagree with what you saw before, and don't \
          tell the user something is unavailable because an earlier definition lacked it."
     );
-    let gone = if removed.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "\n\nThese tools are no longer available, so don't call them: {}.",
-            removed.join(", ")
-        )
-    };
     let wholes: Vec<String> = (changed.iter())
         .map(|tool| {
             let definition = json!({
@@ -263,18 +260,55 @@ pub(super) fn tools_note(
     for at in (0..lines.len()).rev() {
         rest[at] = rest[at + 1] + 1 + lines[at].len();
     }
-    let mut used = note.len() + gone.len() + 1;
+    // Each piece, and how many tools it names.
+    let mut pieces: Vec<(String, usize)> = Vec::new();
+    // The tools changed come before those removed: their definitions
+    // matter more, as a call to a tool gone just fails.
+    let mut used = note.len() + 1;
     let mut whole = true;
     for (at, (tool, line)) in wholes.iter().zip(&lines).enumerate() {
         whole = whole && used + 1 + tool.len() + rest[at + 1] <= MOST_TOOLS_NOTE;
         let piece = if whole { tool } else { line };
-        note.push_str(if at == 0 { "\n\n" } else { "\n" });
-        note.push_str(piece);
+        let gap = if at == 0 { "\n\n" } else { "\n" };
+        pieces.push((format!("{gap}{piece}"), 1));
         used += 1 + piece.len();
     }
-    note.push_str(&gone);
+    for (at, name) in removed.iter().enumerate() {
+        let lead = if at == 0 { GONE } else { ", " };
+        pieces.push((format!("{lead}{name}"), 1));
+    }
+    let end = if removed.is_empty() { "" } else { "." };
+    let all = note.len() + pieces.iter().map(|(text, _)| text.len()).sum::<usize>() + end.len();
+    if all <= MOST_TOOLS_NOTE {
+        pieces.iter().for_each(|(text, _)| note.push_str(text));
+        note.push_str(end);
+        return Some(note);
+    }
+    // Too long even so: as many as fit, then how many more there are,
+    // among those removed if it's come to them.
+    let more = |left: usize, removing: bool| {
+        if removing {
+            format!(", \u{2026}and {left} more.")
+        } else {
+            format!("\n\u{2026}and {left} more tools that changed or are no longer available.")
+        }
+    };
+    let mut left: usize = pieces.iter().map(|(_, tools)| tools).sum();
+    let room = MOST_TOOLS_NOTE - more(left, false).len();
+    for (at, (text, tools)) in pieces.iter().enumerate() {
+        if note.len() + text.len() > room {
+            note.push_str(&more(left, at > wholes.len()));
+            return Some(note);
+        }
+        note.push_str(text);
+        left -= tools;
+    }
+    note.push_str(end);
     Some(note)
 }
+
+/// How the names of the tools a session had and isn't served now begin.
+const GONE: &str = "\n\nThese tools are no longer available, so don't call them: ";
 
 #[cfg(test)]
 mod tests {
@@ -376,5 +410,85 @@ mod tests {
         );
         // Nor is a session with no tools, even one not known.
         assert_eq!(tools_note("Clips", None, &[], str::to_owned), None);
+    }
+
+    /// A record of a session that had each of `listed` as something else,
+    /// and `gone` too, which it isn't served now.
+    fn changed_and_gone(listed: &[Listed], gone: &[String]) -> GivenTools {
+        let mut given = changed_since(listed);
+        for name in gone {
+            let old = Fingerprint("0".repeat(64));
+            given
+                .tools
+                .insert(name.clone(), GivenTool::new(old.clone(), old));
+        }
+        given
+    }
+
+    #[test]
+    fn however_many_tools_changed_the_note_is_never_longer_than_its_most() {
+        let tools: Vec<Listed> = (0..300)
+            .map(|at| listed(&format!("tool_{at:03}"), 200))
+            .collect();
+        let gone: Vec<String> = (0..2000)
+            .map(|at| format!("a_tool_no_longer_served_with_a_long_name_{at:04}"))
+            .collect();
+        let given = changed_and_gone(&tools, &gone);
+        let note = tools_note("Clips", Some(&given), &tools, str::to_owned).expect("a note");
+        assert!(note.len() <= MOST_TOOLS_NOTE, "{}", note.len());
+        // As many as fit, in order, and how many more there are.
+        assert!(note.contains("`tool_000` changed"));
+        let named = note.matches(" changed, and its").count();
+        let more = 300 + 2000 - named;
+        assert!(
+            note.ends_with(&format!(
+                "\n\u{2026}and {more} more tools that changed or are no longer available."
+            )),
+            "{}",
+            &note[note.len() - 200..]
+        );
+
+        // Fewer changed, so it comes to those removed: it ends among them.
+        let few = &tools[..3];
+        let given = changed_and_gone(few, &gone);
+        let note = tools_note("Clips", Some(&given), few, str::to_owned).expect("a note");
+        assert!(note.len() <= MOST_TOOLS_NOTE, "{}", note.len());
+        assert_eq!(note.matches("<tool name=").count(), 3);
+        let listed = note.matches("a_tool_no_longer_served").count();
+        assert!(listed > 0 && listed < 2000);
+        assert!(
+            note.ends_with(&format!(", \u{2026}and {} more.", 2000 - listed)),
+            "{}",
+            &note[note.len() - 200..]
+        );
+    }
+
+    #[test]
+    fn a_first_tool_too_long_alone_has_a_line() {
+        let tools = [listed("huge", MOST_TOOLS_NOTE), listed("small", 10)];
+        let given = changed_since(&tools);
+        let note = tools_note("Clips", Some(&given), &tools, str::to_owned).expect("a note");
+        assert!(note.len() <= MOST_TOOLS_NOTE);
+        assert!(note.contains("\n\n`huge` changed, and its current definition was too long"));
+        assert!(note.ends_with("\n`small` changed, and its current definition was too long to include here: its input may differ from what you saw."));
+        assert!(!note.contains("<tool"));
+    }
+
+    #[test]
+    fn a_note_exactly_its_most_long_is_given_whole() {
+        let note_of = |long: usize| {
+            let tools = [listed("exact", long)];
+            let given = changed_since(&tools);
+            tools_note("Clips", Some(&given), &tools, str::to_owned).expect("a note")
+        };
+        let short = note_of(10);
+        let long = 10 + MOST_TOOLS_NOTE - short.len();
+        let exact = note_of(long);
+        assert_eq!(exact.len(), MOST_TOOLS_NOTE);
+        assert!(exact.contains("<tool name=\"exact\">"));
+        // A byte more, and it's a line.
+        let over = note_of(long + 1);
+        assert!(!over.contains("<tool"));
+        assert!(over.contains("`exact` changed"));
     }
 }
