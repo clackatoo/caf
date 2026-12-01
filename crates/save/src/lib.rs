@@ -159,7 +159,7 @@ mod common;
 ///    additions, read from an older version's save as no job.
 /// 9. what a chat's agent session was given of the tools CAF serves
 ///    ([`Saved::given`](caf_core::save::Saved::given),
-///    [`Entry::Given`](caf_core::save::Entry::Given)), and the note that
+///    [`Entry::Given`]), and the note that
 ///    they changed since ([`Note::ToolsChanged`](caf_core::chat::Note::ToolsChanged)):
 ///    additions, read from an older version's save as not known.
 ///

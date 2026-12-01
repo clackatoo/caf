@@ -816,8 +816,13 @@ mod tests {
         let mut reads = Hints::default();
         reads.read_only = true;
         reads.kind = ToolKind::Read;
+        // What the agent's shown of each, its description and schema, is
+        // pinned by the listing's own tests.
+        let known: Vec<AppToolSpec> = (tools.specs().into_iter())
+            .map(|spec| AppToolSpec::new(spec.name, spec.title, spec.hints, spec.previews))
+            .collect();
         assert_eq!(
-            tools.specs(),
+            known,
             vec![
                 AppToolSpec::new("trim_clip", "trim_clip", destructive, false),
                 AppToolSpec::new("word_count", "word_count", reads, false),

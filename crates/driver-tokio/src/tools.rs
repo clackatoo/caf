@@ -4465,14 +4465,23 @@ mod tests {
         let (mut h, _go, _drops) = trimming();
         let mut hints = caf_core::tool::Hints::default();
         hints.destructive = true;
+        let known: Vec<_> = (h.serving.app_tools.iter())
+            .map(|spec| {
+                caf_core::tool::AppToolSpec::new(&spec.name, &spec.title, spec.hints, spec.previews)
+            })
+            .collect();
         assert_eq!(
-            h.serving.app_tools,
+            known,
             [caf_core::tool::AppToolSpec::new(
                 "trim_clip",
                 "Trim a clip",
                 hints,
                 true
             )]
+        );
+        assert!(
+            h.serving.app_tools[0].schema.is_object(),
+            "the core knows its schema"
         );
         h.serve_app(CHAT, &["trim_clip"]);
         let mut client = h.bound(CHAT).await;
