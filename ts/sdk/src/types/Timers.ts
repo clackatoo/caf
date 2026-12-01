@@ -75,8 +75,8 @@ sign_in?: Duration,
 save?: Duration, 
 /**
  * How long Claude Code may wait for the app's MCP servers to start
- * and list their tools before a chat's first request goes without
- * them. Longer holds a chat's first message while a server that
+ * and list their tools before a session's first request goes without
+ * them. Longer holds a session's first message while a server that
  * never starts is waited for; shorter risks a slow one being left
  * out, with no one told. 2 min.
  * Claude Code takes it as whole milliseconds, and at least 1, as it
