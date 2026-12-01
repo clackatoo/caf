@@ -82,6 +82,15 @@ names the agent would write alike, such as `my tools` and `my.tools`, both
 the agent couldn't tell their tools apart. The agent never asks permission for CAF's own
 tools; CAF asks your policy, and the user, itself.
 
+Claude Code holds a chat's first message until your MCP servers have
+started and listed their tools, and past a time limit sends it without
+the tools of any that haven't, telling nobody: the agent just doesn't
+have them. Its own limit is 30 seconds, which a server slow to start,
+such as one on its first `npx` run, can miss, so CAF gives it
+`host.timers.mcp_start` instead, 2 minutes by default. A longer limit
+holds a chat's first message longer while a server that never starts is
+waited for; a shorter one risks a slow one being left out.
+
 Each session starts in the agent's ordinary permission mode, in which it
 asks before using a tool not yet allowed. Claude's adapter would start it
 in the user's own default mode, from their `~/.claude/settings.json`, such
