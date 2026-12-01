@@ -502,8 +502,9 @@ A note that the chat's tools changed is said as a restored chat's session is
 carried on, if the tools CAF serves it changed since it was last opened:
 the app shipped a new version of one, or CAF did of its own. It names them
 by their titles, as the user reads them, the changed ones first, in the
-order they're served, and one alone is *changed* or *was removed*. It's
-said once for each change; a chat saved by a CAF from before it kept what
+order they're served, and one alone is *changed* or *was removed*; a
+removed tool the app no longer registers is named by its name. It's said
+once for each change, a tool changed back to what it was included; a chat saved by a CAF from before it kept what
 its tools were never says it. The agent's told what changed with its own
 note, in its instructions (see
 [Your own tools](~caf/concepts/your-own-tools#changing-your-tools-between-versions)).

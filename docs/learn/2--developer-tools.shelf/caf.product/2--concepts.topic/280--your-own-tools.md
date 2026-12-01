@@ -231,7 +231,9 @@ after CAF's own and before yours:
 
 ```text
 The tools framewright gives you have changed since this conversation began. The definitions of them you were shown earlier in this conversation are out of date: use the ones below instead, even where they disagree with what you saw before, and don't tell the user something is unavailable because an earlier definition lacked it.
-<tool name="mcp__caf__trim_clip">{"title":"Trim a clip","description":"Trims a clip to a length in seconds, or to a marker.","inputSchema":{…}}</tool>
+
+<tool name="mcp__caf__trim_clip">{"description":"Trims a clip to a length in seconds, or to a marker.","inputSchema":{…},"title":"Trim a clip"}</tool>
+
 These tools are no longer available, so don't call them: mcp__caf__render.
 ```
 
@@ -242,6 +244,8 @@ These tools are no longer available, so don't call them: mcp__caf__render.
   line, so the agent doesn't call it.
 - **A tool new to the session** isn't in the note: the agent is listed it
   as the session resumes, and had no older definition of it to go by.
+- **A tool changed back** to what the session began with isn't in it
+  either, as what the agent holds is right again.
 - **The note is given every time** the session is carried on, not just
   the first: it's in the instructions, which the agent doesn't keep, so a
   tool that changed once is told of each time, until the chat's session
@@ -256,9 +260,8 @@ These tools are no longer available, so don't call them: mcp__caf__render.
 
 CAF's own tools count as yours do: a new CAF whose Read says more, or a
 chat given Edit that it wasn't before, which changes what Bash says of
-editing files, is told of the same way. An agent that doesn't keep its
-tools' definitions in its session, as Claude does, isn't told: it reads
-them afresh.
+editing files, is told of the same way. CAF takes every agent to keep
+its tools' definitions in its session, as Claude does.
 
 The user is told too, once for each change: a restored chat whose tools
 changed since it was last opened says so as its session is carried on,
