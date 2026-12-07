@@ -7,7 +7,7 @@
   // so the same view draws a live chat or one played back from a
   // recording. With `readOnly` (such as while looking back in time), it
   // draws the chat as it was, and nothing can be done in it.
-  import type { AgentStatus, Chat, DeepReadonly, ItemId, Rights, ToolCall } from '@clackatoo/caf'
+  import type { AgentStatus, Chat, DeepReadonly, ItemId, Rights, SkillInfo, ToolCall } from '@clackatoo/caf'
   import { untrack } from 'svelte'
   import { attempt, type ChatActions } from './actions.ts'
   import AgentBanner from './AgentBanner.svelte'
@@ -32,6 +32,7 @@
     appSummary = () => "An item of the app's own",
     notice = null,
     openUsage,
+    skills = [],
   }: {
     chat: DeepReadonly<Chat>
     /** The app's line for the chat, such as its title, from its `ChatSummary`, if it has one. */
@@ -64,6 +65,11 @@
      * the viewer `may.usage`: without it, the popover links nowhere.
      */
     openUsage?: (() => void) | undefined
+    /**
+     * The chat's skills, from `Connection.skills`: the composer offers
+     * those the user may run as they type `/`. None, if not given.
+     */
+    skills?: readonly DeepReadonly<SkillInfo>[] | undefined
   } = $props()
 
   /** The status of the chat's agent, if the host gave it, and it's this chat's agent's. */
@@ -226,6 +232,7 @@
     disabled={!acting}
     send={(text) => actions.send({ parts: [{ type: 'Text', value: text }] })}
     stop={actions.stop}
+    {skills}
   >
     {#snippet beside()}
       <Ring usage={chat.usage} spend={chat.spend} {openUsage} />

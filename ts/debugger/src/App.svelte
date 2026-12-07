@@ -364,6 +364,7 @@
             {readOnlyWhy}
             notice={!lookingBack && notice?.chat === chat.id && chat.archived === null ? notice.text : null}
             openUsage={usable ? openUsage : undefined}
+            skills={lookingBack ? [] : (live?.skills ?? [])}
           />
         {:else}
           <p class="empty">

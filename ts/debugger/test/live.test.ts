@@ -104,6 +104,35 @@ describe('the agents', () => {
   })
 })
 
+describe("the chat's skills", () => {
+  const skill = (name: string) => ({
+    name,
+    description: `The ${name} skill.`,
+    argument_hint: null,
+    user_invocable: true,
+    model_invocable: true,
+    source: { type: 'Embedded' },
+    problem: null,
+  })
+
+  it("are the chat chosen's, as CAF last said, whether said before it was chosen or after", async () => {
+    const link = transport([{ type: 'Skills', value: { chat: two, skills: [skill('notes')] } }])
+    const live = new Live()
+    await live.connect(async () => link)
+    expect(live.skills).toEqual([])
+    live.watch(one)
+    link.deliver({ type: 'Skills', value: { chat: one, skills: [skill('review')] } })
+    expect(live.skills.map((each) => each.name)).toEqual(['review'])
+    // Another chat's leave this one's be.
+    link.deliver({ type: 'Skills', value: { chat: two, skills: [skill('release')] } })
+    expect(live.skills.map((each) => each.name)).toEqual(['review'])
+    live.watch(two)
+    expect(live.skills.map((each) => each.name)).toEqual(['release'])
+    live.watch(null)
+    expect(live.skills).toEqual([])
+  })
+})
+
 describe('the saved chats', () => {
   it('follows them, whether CAF says them before the connection is made or after', async () => {
     const before = [saved(one)]

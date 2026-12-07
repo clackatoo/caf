@@ -1,7 +1,7 @@
 // Chats built by hand for the chat view's tests, and the view drawn with
 // actions that record what they're asked.
 
-import type { AgentStatus, Chat, ChatState, Item, ItemKind, Question, Rights, ToViewer, Turn, TurnLife } from '@clackatoo/caf'
+import type { AgentStatus, Chat, ChatState, Item, ItemKind, Question, Rights, SkillInfo, ToViewer, Turn, TurnLife } from '@clackatoo/caf'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { render } from '@testing-library/svelte'
@@ -92,7 +92,14 @@ export function actions(): { [K in keyof ChatActions]-?: ReturnType<typeof vi.fn
 /** The chat view, drawing `chat`, and its agent's status if given. */
 export function draw(
   drawn: Chat,
-  options: { readOnly?: boolean; actions?: ChatActions; agent?: AgentStatus; may?: Rights; label?: string | null } = {},
+  options: {
+    readOnly?: boolean
+    actions?: ChatActions
+    agent?: AgentStatus
+    may?: Rights
+    label?: string | null
+    skills?: SkillInfo[]
+  } = {},
 ) {
   const given = options.actions ?? actions()
   const view = render(ChatView, {
@@ -100,6 +107,7 @@ export function draw(
     label: options.label ?? null,
     agent: options.agent,
     may: options.may,
+    skills: options.skills,
     actions: given,
     readOnly: options.readOnly ?? false,
   })

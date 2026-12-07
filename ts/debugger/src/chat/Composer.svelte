@@ -3,8 +3,15 @@
   // While a turn runs, a message sent waits behind it (CAF queues it), so
   // Send stays on; Stop stops the running turn. Beside the buttons, the
   // app may put something of the chat's: the context ring.
+  //
+  // Typing `/` at the start of a message opens a menu of the chat's skills
+  // the user may run, narrowing as the name is typed: the arrows move in
+  // it, Enter or Tab puts the one chosen in the box, and Escape closes it
+  // until the text changes. CAF runs the skill as the message is sent.
+  import type { DeepReadonly, SkillInfo } from '@clackatoo/caf'
   import type { Snippet } from 'svelte'
   import { attempt } from './actions.ts'
+  import { matching, slashTyped, withSkill } from './slash.ts'
   import { couldNotText, errorText } from './words.ts'
 
   let {
@@ -14,6 +21,7 @@
     send,
     stop,
     beside,
+    skills = [],
   }: {
     /** A turn is running, so a message would wait, and Stop is on. */
     running: boolean
@@ -25,11 +33,39 @@
     stop: () => Promise<unknown> | void
     /** Drawn before the buttons, and never disabled: it only shows. */
     beside?: Snippet | undefined
+    /** The chat's skills, as CAF last said: those the user may run are offered as they type `/`. */
+    skills?: readonly DeepReadonly<SkillInfo>[] | undefined
   } = $props()
+
+  /** The id the menu's options are named by, for `aria-activedescendant`. */
+  const uid = $props.id()
+  const menuId = `${uid}-skills`
 
   let text = $state('')
   let sending = $state(false)
   let problem = $state<string | null>(null)
+  /** The text the menu was closed at with Escape: it stays closed until the text changes. */
+  let dismissed = $state<string | null>(null)
+  /** The option chosen in the menu, by its place. */
+  let chosen = $state(0)
+
+  /** The skills the menu shows: none unless the user can write, and is typing a `/name`. */
+  const menu = $derived.by(() => {
+    const typed = slashTyped(text)
+    if (disabled || typed === null || dismissed === text) return []
+    return matching(skills, typed)
+  })
+  // A new list starts at its first.
+  $effect.pre(() => {
+    void menu
+    chosen = 0
+  })
+
+  /** Puts `name` in the box in place of what was typed, for the user to give it what it takes. */
+  function pick(name: string) {
+    text = withSkill(text, name)
+    dismissed = null
+  }
 
   async function submit() {
     const message = text
@@ -54,6 +90,28 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
+    if (menu.length > 0 && !event.isComposing) {
+      switch (event.key) {
+        case 'ArrowDown':
+          event.preventDefault()
+          chosen = (chosen + 1) % menu.length
+          return
+        case 'ArrowUp':
+          event.preventDefault()
+          chosen = (chosen + menu.length - 1) % menu.length
+          return
+        case 'Enter':
+        case 'Tab':
+          if (event.shiftKey) break
+          event.preventDefault()
+          pick(menu[chosen]!.name)
+          return
+        case 'Escape':
+          event.preventDefault()
+          dismissed = text
+          return
+      }
+    }
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault()
       void submit()
@@ -69,6 +127,25 @@
   }}
 >
   {#if problem !== null}<div class="problem" role="alert">{problem}</div>{/if}
+  {#if menu.length > 0}
+    <ul class="skills" id={menuId} role="listbox" aria-label="Skills">
+      {#each menu as skill, n (skill.name)}
+        <!-- The keys are the box's: a click chooses, keeping the focus there. -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <li
+          id="{menuId}-{n}"
+          role="option"
+          aria-selected={n === chosen}
+          onmousedown={(event) => event.preventDefault()}
+          onclick={() => pick(skill.name)}
+        >
+          <span class="name">/{skill.name}</span>
+          {#if skill.argument_hint !== null}<span class="hint">{skill.argument_hint}</span>{/if}
+          <span class="description">{skill.description}</span>
+        </li>
+      {/each}
+    </ul>
+  {/if}
   <div class="row">
     <textarea
       bind:value={text}
@@ -76,6 +153,9 @@
       {disabled}
       rows="2"
       aria-label="Message"
+      aria-autocomplete={skills.length > 0 ? 'list' : undefined}
+      aria-controls={menu.length > 0 ? menuId : undefined}
+      aria-activedescendant={menu.length > 0 ? `${menuId}-${chosen}` : undefined}
       placeholder={disabled ? '' : running ? 'Message: it waits for the running turn' : 'Message'}
     ></textarea>
     {@render beside?.()}
@@ -148,5 +228,46 @@
     color: var(--caf-error);
     font-size: 0.9em;
     margin-bottom: 0.4em;
+  }
+  .skills {
+    list-style: none;
+    margin: 0 0 0.4em;
+    padding: 0.25em;
+    max-height: 14em;
+    overflow-y: auto;
+    border: 1px solid var(--caf-border);
+    border-radius: 8px;
+    background: var(--caf-panel);
+  }
+  .skills li {
+    display: flex;
+    gap: 0.6em;
+    align-items: baseline;
+    padding: 0.3em 0.55em;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  .skills li[aria-selected='true'] {
+    background: var(--caf-inset);
+    box-shadow: inset 2px 0 0 var(--caf-accent);
+  }
+  .skills .name {
+    font-family: var(--caf-mono);
+    white-space: nowrap;
+  }
+  .skills .hint {
+    font-family: var(--caf-mono);
+    font-size: 0.9em;
+    color: var(--caf-muted);
+    white-space: nowrap;
+  }
+  .skills .description {
+    flex: 1;
+    min-width: 0;
+    color: var(--caf-muted);
+    font-size: 0.9em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>

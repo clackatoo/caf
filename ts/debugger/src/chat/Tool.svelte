@@ -6,7 +6,8 @@
   // wants to check, and so does a command running with output, so it can
   // be watched as it comes. A call that went on after the agent was
   // answered, a job, is marked Background while it runs; a TaskStop,
-  // which stops one, is a step of its own. A call being stopped says
+  // which stops one, is a step of its own, and so is the model's Skill,
+  // which reads its instructions. A call being stopped says
   // Stopping…, its output no longer live, until it's said how it ended.
   import type { DeepReadonly, ToolCall, Window } from '@clackatoo/caf'
   import PieceView from './PieceView.svelte'
@@ -18,8 +19,15 @@
 
   let { tool, window }: { tool: DeepReadonly<ToolCall>; window: DeepReadonly<Window> } = $props()
 
-  // TaskStop is of no kind of its own (Other): it's named for what it does.
-  const kind = $derived(tool.action?.type === 'Stop' ? { icon: '⏹️', name: 'Stop a task' } : toolKind(tool.kind))
+  // TaskStop is of no kind of its own (Other), and Skill only reads (Read),
+  // as a file read does: each is named for what it does.
+  const kind = $derived(
+    tool.action?.type === 'Stop'
+      ? { icon: '⏹️', name: 'Stop a task' }
+      : tool.action?.type === 'UseSkill'
+        ? { icon: '📘', name: 'Use a skill' }
+        : toolKind(tool.kind),
+  )
   const time = $derived(took(window))
   const ended = $derived(hasEnded(tool.status))
   const stopping = $derived(isStopping(tool))
