@@ -686,7 +686,11 @@ impl<A: AppItem, D: AppData> Caf<A, D> {
             true => serving,
             false => serving.map(Serving::with_skills),
         };
-        tools.with_skills(std::mem::take(&mut config.skills), &config.host.name);
+        tools.with_skills(
+            std::mem::take(&mut config.skills),
+            &config.host.name,
+            config.host.timers.skills_read,
+        );
         let skills = tools.library();
         let recorder = (config.record.as_ref())
             .and_then(|path| Recorder::start(path, &config.host, &config.agents));

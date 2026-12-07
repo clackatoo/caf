@@ -33,6 +33,7 @@ use caf_core::agent::{EnvChange, SpawnCommand};
 use caf_core::chat::{AppItem, NoAppItems};
 use caf_core::directive::{RefusedCall, ToolDirective};
 use caf_core::event::{RelayChange, Serving, SkillEvent, ToolEvent};
+use caf_core::host::Timers;
 use caf_core::ids::{CallId, ChatId, JobId, SkillRequest};
 use caf_core::mcp::{self, Answer, AnswerPart, AppListing, Connection, Key, Out, Request};
 use caf_core::skill::SkillLoad;
@@ -517,6 +518,9 @@ pub(crate) struct ToolsDriver<A: AppItem = NoAppItems> {
     /// Reads of chats' skills, and loads of them for the user, each on a
     /// blocking thread.
     skill_work: JoinSet<SkillDone>,
+    /// How long a read of a chat's skills may take, from when it's asked
+    /// for.
+    read_within: Duration,
 }
 
 /// A read or load of skills, done.
@@ -780,23 +784,38 @@ impl<A: AppItem> ToolsDriver<A> {
             catalogues: HashMap::new(),
             reading: HashMap::new(),
             skill_work: JoinSet::new(),
+            read_within: Timers::default().skills_read,
         }
     }
 
-    /// Reads `skills` for its chats, those of the app named `app`. Its
-    /// embedded skills are written, read-only, to `skills/<app>` in the
-    /// tools' folder, replacing what was there, if tools are served:
-    /// otherwise no model can read them, and they're named as they would
-    /// be in the default folder. Blocks, writing them.
-    pub(crate) fn with_skills(&mut self, skills: Skills, app: &str) {
+    /// Reads `skills` for its chats, those of the app named `app`, each
+    /// chat's read stopping a little before the core gives up waiting for
+    /// it, `read_within` after it's asked for. Its embedded skills are
+    /// written, read-only, to `skills/<app>` in the tools' folder,
+    /// replacing what was there, if tools are served, on a blocking thread
+    /// of the runtime this is called on: otherwise no model can read them,
+    /// and they're named as they would be in the default folder.
+    pub(crate) fn with_skills(&mut self, skills: Skills, app: &str, read_within: Duration) {
         let tools = self.folder.clone().unwrap_or_else(default_folder);
-        let library = Library::new(skills, tools.join("skills").join(file_name(app)));
-        if self.folder.is_some()
-            && let Err(error) = library.write_embedded()
-        {
-            log::warn!(target: "caf", "the app's skills couldn't be written to its folder in {}: {error}", tools.display());
+        let library = Arc::new(Library::new(
+            skills,
+            tools.join("skills").join(file_name(app)),
+        ));
+        if self.folder.is_some() && library.has_embedded() {
+            let writing = Arc::clone(&library);
+            let write = move || {
+                if let Err(error) = writing.write_embedded() {
+                    log::warn!(target: "caf", "the app's skills couldn't be written to its folder in {}: {error}", tools.display());
+                }
+            };
+            match tokio::runtime::Handle::try_current() {
+                Ok(runtime) => drop(runtime.spawn_blocking(write)),
+                Err(_) => write(),
+            }
         }
-        self.library = Arc::new(library);
+        self.library = library;
+        // So what's read in time reaches the core in time.
+        self.read_within = read_within.saturating_sub(read_within / 10);
     }
 
     /// Forgets the skills of every chat that isn't `loaded`: it's been let
@@ -1134,8 +1153,10 @@ impl<A: AppItem> ToolsDriver<A> {
             } => {
                 self.reading.insert(chat, request);
                 let library = Arc::clone(&self.library);
-                let read =
-                    tokio::task::spawn_blocking(move || library.read(&cwd, &choice, trust_project));
+                let by = std::time::Instant::now() + self.read_within;
+                let read = tokio::task::spawn_blocking(move || {
+                    library.read_until(&cwd, &choice, trust_project, Some(by))
+                });
                 self.skill_work.spawn(async move {
                     let read = read.await.map_err(|_| {
                         log::warn!(target: "caf", "reading chat {}'s skills panicked", chat.0);
@@ -3061,7 +3082,7 @@ mod tests {
         };
         let (mut driver, serving) =
             ToolsDriver::listen(config, SpawnCommand::new("/bin/false"), "test").unwrap();
-        driver.with_skills(skills, "test");
+        driver.with_skills(skills, "test", Timers::default().skills_read);
         let (directives, mut given) = mpsc::unbounded_channel();
         let (reported, reports) = mpsc::unbounded_channel();
         let finished = tokio::spawn(async move {
@@ -5928,10 +5949,16 @@ mod tests {
             .text("logo.svg", "<svg/>");
         let mut h = harness_skills(Skills::new().embedded(skill));
         let folder = h._dir.0.join("skills/test/brand");
-        assert_eq!(
-            std::fs::read_to_string(folder.join("logo.svg")).unwrap(),
-            "<svg/>"
-        );
+        // Written on a blocking thread, as the driver starts.
+        let written = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Ok(text) = std::fs::read_to_string(folder.join("logo.svg")) {
+                    return text;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        assert_eq!(written.await.unwrap(), "<svg/>");
         read_skills(&mut h, CHAT, 1, SkillChoice::All)
             .await
             .unwrap();
