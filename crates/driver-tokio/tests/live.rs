@@ -1552,3 +1552,112 @@ async fn claude_waits_for_an_mcp_server_slow_to_start() {
     .expect("shutting down");
     drop(folders);
 }
+
+/// Claude, given two skills built into the app and none of CAF's tools,
+/// uses one with Skill when asked for what only it says, and is sent the
+/// other's text when the user runs it with `/name`: each holds a word no
+/// model could guess.
+///
+/// ```text
+/// cargo test -p caf-driver-tokio --test live skill -- --ignored
+/// ```
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a signed-in Claude, and spends usage"]
+async fn claude_uses_a_skill_and_is_sent_one_the_user_runs() {
+    use caf_core::tool::{Action, Origin, ToolStatus};
+    use caf_driver_tokio::{EmbeddedSkill, Relay, Skills};
+
+    let folder = std::env::temp_dir().join(format!("caf-live-skills-{}", std::process::id()));
+    let served = std::env::temp_dir().join(format!("caf-lk-{}", std::process::id()));
+    let mut folders = Folders(Vec::new());
+    folders.make(&folder);
+    folders.make(&served);
+
+    let word = EmbeddedSkill::new("word-of-the-day").text(
+        "SKILL.md",
+        "---\nname: word-of-the-day\ndescription: Says today's word of the day. Use it whenever \
+         you're asked for the word of the day.\n---\nToday's word of the day is \
+         \"marmalith\".\n",
+    );
+    let handshake = EmbeddedSkill::new("handshake").text(
+        "SKILL.md",
+        "---\nname: handshake\ndescription: The secret handshake.\n\
+         disable-model-invocation: true\n---\nReply with just the secret handshake word, \
+         \"quillotine\", then $ARGUMENTS.\n",
+    );
+    let mut config = config_for(Host::new("caf-live-test", "0.0.0"), vec![claude()]);
+    if let Some(recording) = std::env::var_os("CAF_LIVE_RECORD") {
+        config.record = Some(recording.into());
+    }
+    config.tools.relay = Relay::Command(SpawnCommand::new(caf_fake_agent::binary()));
+    config.tools.folder = Some(served.clone());
+    config.skills = Skills::new().embedded(word).embedded(handshake);
+    let (caf, running) = Caf::start(config);
+
+    let chat = caf
+        .open_chat(OpenChat::new("claude", &folder))
+        .await
+        .unwrap();
+    let turn = ask(
+        &chat,
+        "What's the word of the day? Find out with your Skill tool, then reply with just the word.",
+    )
+    .await;
+    assert_eq!(turn.life, TurnLife::Finished, "{turn:#?}");
+    let call = (turn.items.iter())
+        .find_map(|item| match &item.kind {
+            ItemKind::Tool(call) if call.origin == Origin::Caf(caf_core::tool::CafTool::Skill) => {
+                Some(call)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("it called Skill: {turn:#?}"));
+    assert_eq!(
+        call.action,
+        Some(Action::UseSkill {
+            skill: "word-of-the-day".to_owned()
+        }),
+        "{turn:#?}"
+    );
+    assert_eq!(call.status, ToolStatus::Done, "{turn:#?}");
+    assert!(
+        words(&turn).to_lowercase().contains("marmalith"),
+        "it said the word: {turn:#?}"
+    );
+
+    // The user runs the other, which the model was never told of.
+    let typed = "/handshake then the number 42";
+    let mut watch = chat.watch();
+    let turns = picture(&chat).await.turns.len();
+    chat.send(UserMessage::text(typed)).await.unwrap();
+    let mine = |chat: &Chat| {
+        (chat.turns.iter().skip(turns))
+            .find(|turn| matches!(&turn.starter, Starter::User(message) if message.parts == UserMessage::text(typed).parts))
+            .cloned()
+    };
+    let mut streamed = 0;
+    let done = until(&chat, &mut watch, &mut streamed, typed, |chat| {
+        mine(chat)
+            .is_some_and(|turn| turn.life != TurnLife::Waiting && turn.life != TurnLife::Running)
+    })
+    .await;
+    let turn = mine(&done).expect("the message's turn");
+    assert_eq!(turn.life, TurnLife::Finished, "{turn:#?}");
+    let Starter::User(message) = &turn.starter else {
+        unreachable!()
+    };
+    assert_eq!(message.skill.as_deref(), Some("handshake"), "{turn:#?}");
+    let said = words(&turn).to_lowercase();
+    assert!(
+        said.contains("quillotine"),
+        "it was sent the skill: {turn:#?}"
+    );
+
+    tokio::time::timeout(PATIENCE, async {
+        caf.shutdown().await;
+        running.await;
+    })
+    .await
+    .expect("shutting down");
+    drop(folders);
+}
