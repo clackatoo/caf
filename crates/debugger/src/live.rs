@@ -3,7 +3,8 @@
 //! ([`Check`]). Chats are kept in a file store, on one shelf
 //! ([`SHELF`]), listed as CAF starts, so a restarted debugger offers to
 //! restore them. Usage goes in a usage ledger, and the page may read its
-//! summaries and set prices: the debugger is CAF's own app.
+//! summaries and set prices: the debugger is CAF's own app. Chats given
+//! CAF's tools are given its example skill, [`SUMMARISE`], too.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -14,13 +15,14 @@ use caf_core::agent::AgentSpec;
 use caf_core::event::{Event, HostCommand, StorageEvent};
 use caf_core::host::Grouping;
 use caf_core::save::RestoreChat;
+use caf_core::skill::SkillChoice;
 use caf_core::time::Now;
 use caf_core::tool::{CafTool, Tools};
 use caf_core::{ChatId, Core, Host, NoAppItems, OpenChat, Shelf};
 use caf_driver_tokio::viewer::ViewerRules;
 use caf_driver_tokio::{
-    AppTool, AppTools, Caf, Config, Done, Relay, Running, Step as CafStep, Steps, ToolsConfig,
-    UsageConfig, tool,
+    AppTool, AppTools, Caf, Config, Done, EmbeddedSkill, Relay, Running, Skills, Step as CafStep,
+    Steps, ToolsConfig, UsageConfig, tool,
 };
 use caf_save::{FileStore, Store};
 use serde_json::value::RawValue;
@@ -111,17 +113,35 @@ pub fn word_count() -> impl AppTool {
     .read_only()
 }
 
+/// The debugger's example skill, an example of an app's: it summarises a
+/// file or some text, in the house style of a file beside it, and counts
+/// the summary's words with [`WORD_COUNT`]. Every chat given CAF's tools
+/// is given it too.
+pub const SUMMARISE: &str = "summarise";
+
+/// The debugger's own skills: [`SUMMARISE`], built into it. It reads no
+/// skills from disk, not the user's nor a project's, so it trusts nothing.
+#[must_use]
+pub fn skills() -> Skills {
+    Skills::new().embedded(
+        EmbeddedSkill::new(SUMMARISE)
+            .text("SKILL.md", include_str!("../skills/summarise/SKILL.md"))
+            .text("style.md", include_str!("../skills/summarise/style.md")),
+    )
+}
+
 /// What viewers may do: open a chat with any of `agents` in any absolute
 /// folder, with no MCP servers, and, if CAF's tools are `served`, those
 /// of them the viewer asks for (its open-chat form's "CAF's tools", on
-/// unless unticked) with [`WORD_COUNT`] if it asks for any, act on every
-/// chat, install agents and sign in and out of them, and read usage and
-/// set prices. If chats are `saved`, each opened is kept on [`SHELF`],
-/// and viewers may restore those kept there, with no MCP servers, and, if
-/// they're served, all of CAF's tools and [`WORD_COUNT`], unless
-/// `untooled` notes it was opened without them: what a chat was given
-/// isn't saved. Where they aren't served, chats are given none,
-/// which CAF would refuse.
+/// unless unticked) with [`WORD_COUNT`] and the debugger's [`skills`] if
+/// it asks for any, act on every chat, install agents and sign in and out
+/// of them, and read usage and set prices. No chat trusts its project. If
+/// chats are `saved`, each opened is kept on [`SHELF`], and viewers may
+/// restore those kept there, with no MCP servers, and, if they're served,
+/// all of CAF's tools, [`WORD_COUNT`] and the skills, unless `untooled`
+/// notes it was opened without them: what a chat was given isn't saved.
+/// Where they aren't served, chats are given none, which CAF would
+/// refuse. A chat without CAF's tools has no skills either.
 #[must_use]
 pub fn rules(
     agents: &[AgentSpec],
@@ -140,13 +160,12 @@ pub fn rules(
         let mut open = OpenChat::new(request.agent.0.clone(), request.cwd.clone());
         open.session = request.session.clone();
         open.shelf = saved.then(shelf);
-        // CAF's tools the viewer asks for, and word_count with them: never
-        // the app's tools it names, which are the debugger's to give.
-        if served {
-            open.tools = Tools::caf(request.tools.caf.iter().copied());
-            if !open.tools.caf.is_empty() {
-                open.tools = open.tools.and_app([WORD_COUNT]);
-            }
+        // CAF's tools the viewer asks for, and word_count and the skills
+        // with them: never the app's tools or skills it names, which are
+        // the debugger's to give.
+        open.tools = Tools::none().with_skills(SkillChoice::None);
+        if served && !request.tools.caf.is_empty() {
+            open.tools = Tools::caf(request.tools.caf.iter().copied()).and_app([WORD_COUNT]);
         }
         Some(open)
     });
@@ -155,7 +174,7 @@ pub fn rules(
             let tools = if served && !untooled.has(chat) {
                 Tools::caf(CafTool::ALL).and_app([WORD_COUNT])
             } else {
-                Tools::none()
+                Tools::none().with_skills(SkillChoice::None)
             };
             (on.0 == SHELF).then(|| RestoreChat::new(chat, shelf()).with_tools(tools))
         });
@@ -365,7 +384,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// Starts CAF with `agents`, recording to `record` if given, keeping chats
 /// in a file store in `store` if given, and usage in the ledger `usage`
 /// says if given, serving CAF's tools as `tools` says, with the
-/// debugger's own ([`app_tools`]) beside them, and checking every
+/// debugger's own ([`app_tools`]) and its [`skills`] beside them, and checking every
 /// step against replays of it. With a store, [`SHELF`] is listed at once. Must be called on a tokio runtime.
 #[must_use]
 pub fn start(
@@ -399,6 +418,9 @@ pub fn start(
     let ledger = (usage.as_ref()).map(|usage| usage.folder.clone());
     config.usage = usage;
     config.tools = tools;
+    if served {
+        config.skills = skills();
+    }
     let (tap, steps) = mpsc::unbounded_channel();
     let tap = Tap {
         steps: tap,
@@ -719,10 +741,12 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
+    use caf_core::skill::{SkillLoad, SkillSource};
+
     use super::{
-        CafTool, Raw, Shelf, Tools, UNTOOLED_FILE, Untooled, WORD_COUNT, app_tools,
-        check_recording, check_steps, hidden, host, rules, shelf, shown_directives, shown_event,
-        word_count,
+        CafTool, Raw, SUMMARISE, Shelf, SkillChoice, Tools, UNTOOLED_FILE, Untooled, WORD_COUNT,
+        app_tools, check_recording, check_steps, hidden, host, rules, shelf, shown_directives,
+        shown_event, skills, word_count,
     };
     use crate::inspector::Check;
     use crate::replay::{Base, take, to_json};
@@ -1095,6 +1119,82 @@ mod tests {
         assert_eq!(
             count("one").await.done.answer,
             caf_core::mcp::Answer::text("1 word")
+        );
+    }
+
+    #[test]
+    fn a_chat_given_cafs_tools_has_the_skills_and_one_without_them_has_none() {
+        let untooled = untooled();
+        let rules = rules(&agents(), true, true, Arc::clone(&untooled));
+        let request = OpenRequest::new("fake", "/home/me/project");
+        let asked = request.clone().with_tools(Tools::caf([CafTool::Read]));
+        let open = (rules.open)(&asked).expect("allowed");
+        assert_eq!(open.tools.skills, SkillChoice::All);
+        assert!(!open.trust_project, "the debugger trusts no project");
+        let bare = (rules.open)(&request).expect("allowed");
+        assert_eq!(bare.tools.skills, SkillChoice::None);
+        // A viewer can't choose them: they're the debugger's to give.
+        let named = request.with_tools(Tools::none().with_skills(SkillChoice::only(["summarise"])));
+        assert_eq!(
+            (rules.open)(&named).expect("allowed").tools.skills,
+            SkillChoice::None
+        );
+        let id = caf_core::ChatId::from_number(1000);
+        assert_eq!(
+            (rules.restore)(id, &shelf()).unwrap().tools.skills,
+            SkillChoice::All
+        );
+        untooled.step(&caf_core::event::Event::Host(
+            caf_core::event::HostCommand::OpenChat {
+                chat: id,
+                open: bare,
+            },
+        ));
+        let restored = (rules.restore)(id, &shelf()).unwrap();
+        assert_eq!(restored.tools.skills, SkillChoice::None);
+        assert!(!restored.trust_project);
+        let unserved = super::rules(&agents(), true, false, Arc::default());
+        let asked = OpenRequest::new("fake", "/home/me").with_tools(Tools::caf(CafTool::ALL));
+        assert_eq!(
+            (unserved.open)(&asked).unwrap().tools.skills,
+            SkillChoice::None
+        );
+    }
+
+    #[tokio::test]
+    async fn the_example_skill_can_be_used_and_loads_with_its_house_style_beside_it() {
+        let skills = skills();
+        let cwd = Path::new("/home/me/project");
+        let found = caf_driver_tokio::try_skills(&skills, cwd, false).await;
+        let [summarise] = found.as_slice() else {
+            panic!("one skill: {found:?}")
+        };
+        assert_eq!(summarise.name, SUMMARISE);
+        assert_eq!(summarise.problem, None, "it can be used");
+        assert_eq!(summarise.argument_hint.as_deref(), Some("[file or text]"));
+        assert!(summarise.user_invocable && summarise.model_invocable);
+        assert_eq!(summarise.source, SkillSource::Embedded);
+        let loaded = caf_driver_tokio::load_skill(&skills, cwd, false, SUMMARISE, "notes.md").await;
+        let SkillLoad::Loaded { text } = loaded else {
+            panic!("loaded: {loaded:?}")
+        };
+        assert!(
+            text.starts_with("Base directory for this skill: "),
+            "{text}"
+        );
+        assert!(text.contains("Summarise notes.md for someone"), "{text}");
+        assert!(
+            !text.contains("$ARGUMENTS") && !text.contains("${SKILL_DIR}"),
+            "{text}"
+        );
+        let folder = text
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix("Base directory for this skill: "))
+            .expect("its folder");
+        assert!(
+            text.contains(&format!("{folder}/style.md")),
+            "its house style, beside it: {text}"
         );
     }
 

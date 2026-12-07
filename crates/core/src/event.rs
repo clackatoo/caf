@@ -163,6 +163,14 @@ pub struct Serving {
     /// made before it was added read as none.
     #[serde(default)]
     pub app_tools: Vec<AppToolSpec>,
+    /// Whether the app gave any places to find skills
+    /// ([`skill`](crate::skill)): only then are a chat's skills read
+    /// ([`ToolDirective::ReadSkills`](crate::directive::ToolDirective::ReadSkills))
+    /// as its session is about to open, so an app with none never waits
+    /// for them. Recordings made before it was added read as false.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub skills: bool,
 }
 
 impl Serving {
@@ -174,7 +182,16 @@ impl Serving {
             socket: socket.into(),
             key,
             app_tools: Vec::new(),
+            skills: false,
         }
+    }
+
+    /// The same, saying the app gave places to find skills
+    /// ([`skills`](Self::skills)).
+    #[must_use]
+    pub fn with_skills(mut self) -> Self {
+        self.skills = true;
+        self
     }
 }
 

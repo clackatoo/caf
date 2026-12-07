@@ -1,15 +1,17 @@
 ---
 title: CAF's Own Tools
 type: concept
-description: What CAF's own Read, Edit, Write, Bash and TaskStop do, as the model sees them and as the user does. Reading before changing and what counts as stale, encodings and line endings, Bash's folder, timeout and background, the files a long output goes to, background jobs and CAF's notice of each one's end, and giving CAF your editor's buffers and your terminals in place of the disk and its own pty.
+description: What CAF's own Read, Edit, Write, Bash, TaskStop and Skill do, as the model sees them and as the user does. Reading before changing and what counts as stale, encodings and line endings, Bash's folder, timeout and background, the files a long output goes to, background jobs and CAF's notice of each one's end, and giving CAF your editor's buffers and your terminals in place of the disk and its own pty.
 related:
   - caf/concepts/tool-calls
   - caf/concepts/serving-tools
   - caf/standard-interface/transcript
+  - caf/concepts/giving-your-agent-skills
 ---
 
 CAF gives an agent its own tools in place of the agent's: **Read**,
-**Edit**, **Write** and **Bash**, and **TaskStop** with Bash. How they
+**Edit**, **Write** and **Bash**, **TaskStop** with Bash, and **Skill** to a
+chat with skills. How they
 reach the agent is [Serving tools](~caf/concepts/serving-tools); what CAF
 records of each call is [Tool calls](~caf/concepts/tool-calls). This page
 is what the tools themselves do.
@@ -29,7 +31,10 @@ Give a chat all of them with `Tools::caf(CafTool::ALL)`, or some:
 let open = OpenChat::new("claude", folder).with_tools(Tools::caf(CafTool::ALL));
 ```
 
-A chat given Bash gets TaskStop too, as Bash's background jobs need it.
+A chat given Bash gets TaskStop too, as Bash's background jobs need it,
+and a chat with [skills](~caf/concepts/giving-your-agent-skills) gets
+Skill, whatever else it was given. `CafTool::ALL` is the tools you choose
+from, so it has neither Skill nor anything else CAF adds itself.
 
 ## Read
 
@@ -220,6 +225,23 @@ never touches another's. Each holds at most 64 MiB of
 output, then says the rest wasn't kept. They're removed when the chat is let
 go or the app ends, and those an app that's gone left behind are removed as
 the next starts.
+
+## Skill
+
+`{skill, args?}`. It loads one of the chat's
+[skills](~caf/concepts/giving-your-agent-skills), as Claude Code's Skill
+does, and answers with its instructions: `Base directory for this skill:`
+and the skill's folder, a blank line, then its `SKILL.md`'s body, with
+`$ARGUMENTS` made `args` and `${SKILL_DIR}` its folder. The skill is read
+again for each call, so the model gets it as it is now.
+
+It's served to a chat with skills, and to no other, last of CAF's tools.
+It never asks anyone, as all it does is read the app's skills, and it's
+read-only, of kind `Read`. Its title is *Use skill review*. A name the
+chat has no skill of, a skill that can't be used, one only the user may
+run, and one deleted since it was listed are each answered in Claude
+Code's words, and the call fails: see
+[What the model sees](~caf/concepts/giving-your-agent-skills#what-the-model-sees).
 
 ## Your editor and your terminals
 

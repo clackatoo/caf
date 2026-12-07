@@ -260,9 +260,9 @@ impl Script {
             let Some(tool) = directive.get("tool") else {
                 continue;
             };
-            // What's served is no call's.
-            if ["Preview", "Serve", "Unserve"].contains(&tool["type"].as_str().unwrap_or_default())
-            {
+            // What's served, and a chat's skills, are no call's.
+            let chats = ["Preview", "Serve", "Unserve", "ReadSkills", "LoadSkill"];
+            if chats.contains(&tool["type"].as_str().unwrap_or_default()) {
                 continue;
             }
             let call = tool["value"]["call"].as_u64().expect("a call");

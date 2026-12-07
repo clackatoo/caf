@@ -11,6 +11,7 @@ import {
   type DeepReadonly,
   type Rights,
   type SavedChat,
+  type SkillInfo,
   type Transport,
   type Watching,
 } from '@clackatoo/caf'
@@ -27,6 +28,8 @@ export class Live {
   saved = $state.raw<readonly DeepReadonly<SavedChat>[]>([])
   /** The chat being watched, once it has come. */
   chat = $state.raw<DeepReadonly<Chat> | null>(null)
+  /** The skills of the chat chosen, as CAF last said: none until it has. */
+  skills = $state.raw<readonly DeepReadonly<SkillInfo>[]>([])
   /** Why connecting failed, if it did. */
   problem = $state<string | null>(null)
 
@@ -54,6 +57,9 @@ export class Live {
       caf.onChats((chats) => (this.chats = chats))
       caf.onAgents((agents) => (this.agents = agents))
       caf.onSaved((saved) => (this.saved = saved))
+      caf.onSkills((chat, skills) => {
+        if (chat === this.#watched) this.skills = skills
+      })
       caf.onClose(() => {
         if (this.#caf !== caf) return
         // The chat shown stays as it was, read-only (see `canAct`) until
@@ -82,8 +88,13 @@ export class Live {
     if (this.#watched === chat && this.#watching !== null) return
     this.#watching?.stop()
     this.#watching = null
+    const before = this.#watched
     this.#watched = chat
     if (this.chat?.id !== chat) this.chat = null
+    // As CAF last said on this link; with the link down, as it was for the
+    // same chat, and none for another.
+    const known = chat === null ? undefined : this.#caf?.skills(chat)
+    this.skills = known ?? (chat !== null && chat === before ? this.skills : [])
     if (chat === null || this.#caf === null) return
     const watching = this.#caf.watch(chat, (event) => {
       if (this.#watched !== chat) return

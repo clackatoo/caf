@@ -2,7 +2,7 @@
 // looks things up, lists where it adds to them, and the type of whatever
 // it reads. What it never reads is the app's to draw, so isn't checked.
 
-import type { AgentStatus, Chat, ChatSummary, Item, Rights, SavedChat, Summary, Turn } from "./types.ts";
+import type { AgentStatus, Chat, ChatSummary, Item, Rights, SavedChat, SkillInfo, Summary, Turn } from "./types.ts";
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -87,6 +87,26 @@ export function isRights(value: unknown): value is Rights {
     typeof value.act === "boolean" &&
     typeof value.agents === "boolean" &&
     (value.usage === undefined || typeof value.usage === "boolean")
+  );
+}
+
+/**
+ * One of a chat's skills: an app lists it by its name and hint, and
+ * offers it by whether the user and the model may use it, and whether
+ * anything's wrong with it, so each of those must be what it says. Its
+ * source and problem are only the app's to draw, so any variant passes,
+ * even one this SDK doesn't know.
+ */
+export function isSkillInfo(value: unknown): value is SkillInfo {
+  return (
+    isRecord(value) &&
+    isString(value.name) &&
+    isString(value.description) &&
+    (value.argument_hint === null || isString(value.argument_hint)) &&
+    typeof value.user_invocable === "boolean" &&
+    typeof value.model_invocable === "boolean" &&
+    isTagged(value.source) &&
+    (value.problem === null || isTagged(value.problem))
   );
 }
 
