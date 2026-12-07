@@ -6083,7 +6083,17 @@ mod tests {
             } => assert_eq!(skills.unwrap().len(), 1),
             other => panic!("expected the skills read, got {other:?}"),
         }
-        drop(release);
+        // Let the writer finish before the test's folder goes, so it
+        // doesn't write it again after.
+        release.send(()).unwrap();
+        let written = h._dir.0.join("skills/test/brand/SKILL.md");
+        let finished = tokio::time::timeout(Duration::from_secs(10), async {
+            while !written.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        assert!(finished.await.is_ok(), "the writer finished");
+        h.shut_down().await;
     }
 
     #[tokio::test]
