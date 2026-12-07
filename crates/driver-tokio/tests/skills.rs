@@ -262,16 +262,24 @@ async fn a_message_starting_with_a_skills_name_sends_the_skill_kept_as_typed() {
             "/nothing here".to_owned(),
         ]
     );
-    let Starter::User(message) = &done.turns[0].starter else {
-        panic!("the user's turn")
-    };
-    assert_eq!(message.parts, UserMessage::text("  /review main.rs").parts);
+    // Kept as typed, marked with the skill it ran.
+    let message = sent(&done, "  /review main.rs");
     assert_eq!(message.skill.as_deref(), Some("review"));
-    let Starter::User(message) = &after.turns[1].starter else {
-        panic!("the user's turn")
-    };
-    assert_eq!(message.skill, None);
+    assert_eq!(sent(&after, "/nothing here").skill, None);
     skilled.shut_down().await;
+}
+
+/// The message the user typed as `text`, as `chat` keeps it: the turn
+/// it started is found by its words, as CAF may add turns of its own.
+fn sent<'a>(chat: &'a Chat, text: &str) -> &'a UserMessage {
+    (chat.turns.iter())
+        .find_map(|turn| match &turn.starter {
+            Starter::User(message) if message.parts == UserMessage::text(text).parts => {
+                Some(message)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("a turn {text:?} started: {chat:#?}"))
 }
 
 /// A viewer, said hello to.
@@ -326,11 +334,14 @@ async fn viewers_are_told_a_chats_skills_as_theyre_read_and_once_welcomed() {
     .await
     .unwrap();
     assert_eq!(skills, expected);
+    // Only the welcome, and the lists that come with it, come first.
     assert!(
-        matches!(
-            before.as_slice(),
-            [ToViewer::Welcome { .. }, ToViewer::Agents(_)]
-        ),
+        matches!(before.first(), Some(ToViewer::Welcome { .. })),
+        "{before:#?}"
+    );
+    assert!(
+        (before.iter().skip(1))
+            .all(|each| matches!(each, ToViewer::Agents(_) | ToViewer::Saved(_))),
         "{before:#?}"
     );
     skilled.script_done().await;
