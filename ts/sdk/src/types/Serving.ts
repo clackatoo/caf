@@ -32,4 +32,12 @@ key: string,
  * `AppTools::with` checks it) is ignored, with a warning. Recordings
  * made before it was added read as none.
  */
-app_tools: Array<AppToolSpec>, };
+app_tools: Array<AppToolSpec>, 
+/**
+ * Whether the app gave any places to find skills
+ * ([`skill`](crate::skill)): only then are a chat's skills read
+ * ([`ToolDirective::ReadSkills`](crate::directive::ToolDirective::ReadSkills))
+ * as its session is about to open, so an app with none never waits
+ * for them. Recordings made before it was added read as false.
+ */
+skills?: boolean, };

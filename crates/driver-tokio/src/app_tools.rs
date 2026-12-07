@@ -256,7 +256,10 @@ impl<A: AppItem> AppTools<A> {
         if !name_ok(&name) {
             return Err(ToolError::BadName(name));
         }
-        if (CafTool::ALL.iter()).any(|caf| caf.name().eq_ignore_ascii_case(&name)) {
+        // Skill too, which CAF serves to a chat with skills.
+        if (CafTool::ALL.iter().chain(&[CafTool::Skill]))
+            .any(|caf| caf.name().eq_ignore_ascii_case(&name))
+        {
             return Err(ToolError::Cafs(name));
         }
         if (self.tools.iter()).any(|known| known.spec.name.eq_ignore_ascii_case(&name)) {

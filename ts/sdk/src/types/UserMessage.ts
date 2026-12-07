@@ -8,4 +8,12 @@ export type UserMessage = {
 /**
  * Its parts, in order.
  */
-parts: Array<Part>, };
+parts: Array<Part>, 
+/**
+ * The skill it ran, by name, if it began with `/name` for one of its
+ * chat's ([`skill`](crate::skill)): the message is kept as the user
+ * typed it, and the agent was sent it with the skill's text. Set by
+ * CAF alone: one an app or a viewer sets is ignored. Saves and
+ * recordings made before it was added read as none.
+ */
+skill?: string | null, };

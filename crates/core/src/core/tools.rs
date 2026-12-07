@@ -643,6 +643,8 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             }
             // It stops only what its own chat started: no one's asked.
             Action::Stop { .. } => self.run_call(call, Decision::NotAsked, out),
+            // It only reads one of the chat's own skills: no one's asked.
+            Action::UseSkill { .. } => self.run_call(call, Decision::NotAsked, out),
             _ => self.decide(call, out),
         }
     }
@@ -1527,15 +1529,17 @@ impl<A: AppItem, D: AppData> Core<A, D> {
 /// Why the app's tool `name` can't be served beside those `kept`, if it
 /// can't: as the tokio kit's `AppTools::with` checks it. A name is of
 /// `[A-Za-z0-9_-]`, 1 to [`MOST_TOOL_NAME`] bytes, and neither one of
-/// CAF's own, every one of them served or not, nor another of the app's,
-/// in any case.
+/// CAF's own, every one of them served or not, Skill included, nor
+/// another of the app's, in any case.
 fn app_tool_refused(name: &str, kept: &[AppToolSpec]) -> Option<String> {
     let fits = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-';
     if name.is_empty() || name.len() > MOST_TOOL_NAME || !name.bytes().all(fits) {
         Some(format!(
             "a name is 1 to {MOST_TOOL_NAME} of A-Z, a-z, 0-9, _ and -"
         ))
-    } else if (CafTool::ALL.iter()).any(|tool| tool.name().eq_ignore_ascii_case(name)) {
+    } else if (CafTool::ALL.iter().chain(&[CafTool::Skill]))
+        .any(|tool| tool.name().eq_ignore_ascii_case(name))
+    {
         Some("it's one of CAF's own".to_owned())
     } else if (kept.iter()).any(|spec| spec.name.eq_ignore_ascii_case(name)) {
         Some("it's named as another of the app's".to_owned())
@@ -1783,6 +1787,16 @@ pub(super) fn action_of(
                 .ok_or_else(|| no_task(id))?;
             Action::Stop { job: JobId(job) }
         }
+        CafTool::Skill => {
+            let skill = needed("skill")?.trim();
+            if skill.is_empty() {
+                return Err("`skill` is empty.".to_owned());
+            }
+            text("args")?;
+            Action::UseSkill {
+                skill: skill.to_owned(),
+            }
+        }
     })
 }
 
@@ -1842,6 +1856,7 @@ pub(super) fn title_of(action: &Action, cwd: &str) -> String {
             }
         }
         Action::Stop { job } => format!("Stop task {}", job.0),
+        Action::UseSkill { skill } => format!("Use skill {skill}"),
         Action::Tool { name } => name.clone(),
     };
     agent_text(&title, MOST_TITLE)

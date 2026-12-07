@@ -1124,6 +1124,8 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             .unwrap_or_default();
         let caf_tools =
             crate::tool::Tools::served(restore.tools.caf.iter().copied(), !app_tools.is_empty());
+        let gave_skill = restore.tools.caf.contains(&crate::tool::CafTool::Skill);
+        self.tell_of_skills(id, (&restore.tools.skills, gave_skill), out);
         if let Ok(Some(caf)) = self.caf_server(id, &caf_tools, &app_tools) {
             mcp_sent.push(caf);
         }
@@ -1190,6 +1192,11 @@ impl<A: AppItem, D: AppData> Core<A, D> {
                 // What its session was given is compared with what it's
                 // served as the session's opened again.
                 given,
+                skills: super::state::ChatSkills {
+                    choice: restore.tools.skills,
+                    trust_project: restore.trust_project,
+                    ..super::state::ChatSkills::default()
+                },
             },
         );
         self.serve(id, out);
@@ -1740,6 +1747,9 @@ fn saved_session<A: AppItem>(run: &Run<A>) -> Option<AgentSessionId> {
         // A restored chat's notices waiting are stopped, held or not.
         notices_held: _,
         shell_warned: _,
+        // The host gives a restore its skills' choice and trust again, as
+        // its tools, and they're read again as its session opens.
+        skills: _,
     } = run;
     session.clone()
 }

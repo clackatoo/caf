@@ -1,13 +1,14 @@
 ---
 title: The Transcript
 type: reference
-description: What a chat shows above the composer, as every CAF app should draw it. A finished turn as one summary line that opens into a timeline of its steps, a running turn live, tool calls with their diffs, output and who allowed them, questions attached to the composer, failures and their remedies, CAF's notes (a restored chat whose tools changed among them), a chat that lost its agent, and history from the agent's own record, with the words for each and what CAF tells the app.
+description: What a chat shows above the composer, as every CAF app should draw it. A finished turn as one summary line that opens into a timeline of its steps, a running turn live, a message that ran a skill, tool calls with their diffs, output and who allowed them, questions attached to the composer, failures and their remedies, CAF's notes (a restored chat whose tools changed among them), a chat that lost its agent, and history from the agent's own record, with the words for each and what CAF tells the app.
 related:
   - caf/standard-interface/overview
   - caf/standard-interface/composer
   - caf/standard-interface/agents
   - caf/concepts/chats-turns-and-items
   - caf/concepts/tool-calls
+  - caf/concepts/giving-your-agent-skills
 ---
 
 The transcript is the chat itself: everything the user sent and everything
@@ -153,6 +154,26 @@ this page). That happens when the app shuts down during it, when the chat is
 put away during it (`Core::put_away`), or when the app stopped unexpectedly
 and the chat was restored.
 
+### A message that ran a skill
+
+A message that starts with `/` and the name of one of the chat's
+[skills](~caf/concepts/giving-your-agent-skills) runs it, as
+[the composer](~caf/standard-interface/composer#skills) says, and CAF marks
+it with the skill (`UserMessage.skill`). It's drawn as the user typed it,
+*/release 2.4.0*, with its `/release` in the accent, in a monospace font,
+bold: what CAF acted on. Its tooltip says *Ran the release skill: the agent
+was sent its instructions with this message*. The skill's instructions are
+never shown in the message: the user didn't write them, and the agent's
+answer shows what it made of them. A `/word` CAF didn't run, as it's no
+skill of the chat's, is drawn as plain text, as it was sent.
+
+If the skill couldn't be loaded as the message went, as it was deleted or
+can no longer be used, CAF sent nothing, the message isn't marked, and the
+turn fails, saying which
+skill and why (`FailureReason::SkillUnavailable`, see
+[Failing](#failing)). Such a turn never reached the agent, so its line has
+no model and no time taken.
+
 A message waiting to be sent (CAF queues it while a turn runs or the chat
 opens) isn't drawn in the transcript: it sits on the composer's tray until it
 goes. A turn CAF starts with a notice, such as of a background job's end,
@@ -180,6 +201,15 @@ it, and any other in full:
 | Write | *Write docs/notes.md* |
 | Bash | The command's first line, as the agent wrote it: *cargo test -p caf-core*, with *…* after it if it has more |
 | TaskStop | *Stop task 2*, its icon a square |
+| Skill | *Use skill release*, its icon a book, named *Use a skill* to screen readers |
+
+Skill's kind is `Read`, as it only reads, but its icon is its own, so it
+isn't taken for a file read: it's the model reading a skill's instructions
+(see [Giving your agent skills](~caf/concepts/giving-your-agent-skills)).
+Opened, it shows what the model was given: the skill's folder and its
+instructions. It never asks anyone. A Skill the model can't use, as it
+names no skill of the chat's, ends *Failed*, with the words the model was
+told.
 
 For one of the app's own tools (see
 [Your own tools](~caf/concepts/your-own-tools)), the app's code writes it,
@@ -440,7 +470,27 @@ What CAF says for each reason, with the agent's name in place of *Claude*:
 | `DidNotStop` | Claude didn't stop when asked, so CAF ended the turn and reconnected to Claude. |
 | `BadAnswer` | Claude's answer made no sense. |
 | `SettingNotApplied` | A setting chosen for this chat, such as a model, couldn't be applied, so CAF didn't send the message. The app's default, or else Claude's own, applies now: sending it again uses that. |
+| `SkillUnavailable` | The release skill couldn't be loaded, so CAF didn't send the message: it can't be found. With the skill's name, and why, as below. |
 | `Other` | Claude reported an error. |
+
+Why a skill can't be used (its `SkillProblem`), after *can't be used:* or
+*couldn't be loaded, so CAF didn't send the message:*, and wherever an app
+lists the skills that can't be used. They're the words CAF tells the model
+(`SkillProblem::words`), so the user and the agent read the same:
+
+| `SkillProblem` | The words |
+| --- | --- |
+| `BadName` | its name isn't one: 1 to 64 lowercase letters, digits and hyphens, with no hyphen first, last or twice in a row. |
+| `NameMismatch` | its name isn't its folder's, `reviews`. |
+| `NoDescription` | it has no description. |
+| `DescriptionTooLong` | its description is longer than 1024 characters. |
+| `TooBig` | it's too big: a SKILL.md may be at most 64 KiB, and a skill built into the app 16 MiB. |
+| `Unsupported` | it uses `allowed-tools`, which CAF doesn't support. |
+| `ShellLines` | it runs shell commands as it's loaded, which CAF doesn't support. |
+| `NumberedArguments` | it takes its arguments by number ($0, $ARGUMENTS[1]), which CAF doesn't support. |
+| `BadFrontmatter` | its frontmatter can't be read: and why, as CAF says. |
+| `Unreadable` | its SKILL.md can't be read: and why, as the system says. |
+| `Missing` | it can't be found. |
 
 A reason the app doesn't know yet (a later CAF may add one) is shown as
 *It failed, for a reason this app doesn't know.* Apart from Send again
@@ -487,6 +537,7 @@ agent's name in place of *Claude*:
 | `NotOffered` | Calm | Claude doesn't offer the model `claude-opus-4-8`, so that choice was dropped: the app's default, or else Claude's own, applies. |
 | `NotApplied` | Calm | Claude refused the model Opus 4.8, so that choice was dropped: the app's default, or else Claude's own, applies. |
 | `ToolsChanged` | Calm | This chat's tools changed since it was last open: Trim a clip and Count words changed, and Render a scene was removed. Claude has been told. |
+| `SkillsUnread` | Calm | This chat's skills couldn't be read (*why*), so Claude started without them. They'll be read again when it's opened again. |
 
 A note about a setting names the choice by the agent's name for it, as the
 agent last said it, which CAF keeps with the note (its `name`): *the model
@@ -642,6 +693,8 @@ Everything else is calm.
 | The steps | `Turn.items`: `ItemKind::Words`, `Thinking`, `Tool`, `Note`, `App` and `Unknown`. Thinking is kept only if the app asks for it (`Host.shows.thinking`). |
 | A tool's line | `ToolCall.title`, as given; its `kind` (`ToolKind`) for the icon and the chip; its `status` (`ToolStatus::Pending`, `Asking`, `Running`, `Done`, `Failed`, `Refused` or `Cancelled`); and its `Item.window`. It's *Stopping…* while `status` is `Running` and `stopped_by` is set. |
 | Background | `ToolCall.job`, the job's number (`JobId`), set once the call went on after the agent was answered (`ToolEvent::Detached`). It's *Background* while `status` is `Running`. A TaskStop's `action` is `Action::Stop`, with the `job`. |
+| A Skill | A call whose `action` is `Action::UseSkill`, with the `skill` the model named; its `origin` is `Origin::Caf` with `CafTool::Skill`, and its `kind` is `Read`. |
+| A message that ran a skill | `UserMessage.skill`, the skill's name, set by CAF alone, by `Change::TurnSkill` once the skill has loaded, just before the message goes to the agent; the message's text is as the user typed it. |
 | Who decided | `ToolCall.decision`: `Decision::Allowed` or `Refused`, each with its `DecidedBy` (`User`, or `Policy` with its `reason`). |
 | A tool, opened | `ToolCall.result`, a list of `Piece`s: `Text` (its `cut`, a `Cut`), `Diff`, `Output`, `Image`, `Link` and `Unknown` (its `cut`: if CAF kept only the start of its data, `raw` is the start of its JSON, as a string). Then `ToolCall.locations` (and `locations_cut`), and `ToolCall.input` (and `input_cut`). |
 | An edit's diff and counts | A `Piece::Diff`: its `path`, `new_file`, `added`, `removed`, its `hunks`, each a list of `DiffLine`s (`change`, `old`, `new`, `text`), and `more`, the hunks not kept. |
@@ -654,7 +707,7 @@ Everything else is calm.
 | Send again | Sending the turn's message again: `Core::send`, or `FromViewer::Send`. |
 | Sign in | `Core::sign_in`, or a viewer's `FromViewer::Agent` with `AgentAction::SignIn`. |
 | Who may act | The viewer's `Rights`: `act` to send, stop and answer; `agents` to sign in. |
-| A note | `ItemKind::Note`, a `Note`. A setting's (`AgentChanged`, `NotOffered`, `NotApplied`) holds the `choice`, and the agent's `name` for it, if it said one. `ToolsChanged` holds the tools that `changed` and were `removed`, each a `ToolNamed`: its `name`, as it's served, and its `title`, which is what's shown. |
+| A note | `ItemKind::Note`, a `Note`. A setting's (`AgentChanged`, `NotOffered`, `NotApplied`) holds the `choice`, and the agent's `name` for it, if it said one. `ToolsChanged` holds the tools that `changed` and were `removed`, each a `ToolNamed`: its `name`, as it's served, and its `title`, which is what's shown. `SkillsUnread` holds `why`. |
 | A lost chat | `ChatState::Lost`, with its `Lost` reason, and `Incompatible`'s. |
 | History | `Turn.imported`, from a chat opened with `SessionChoice::Continue`. |
 | The model divider | `Turn.model` differing from the turn before's. |

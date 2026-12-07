@@ -44,7 +44,11 @@ background: boolean, } } | { "type": "Stop", "value": {
 /**
  * The job.
  */
-job: JobId, } } | { "type": "Tool", "value": { 
+job: JobId, } } | { "type": "UseSkill", "value": { 
+/**
+ * The skill, by name, as the model wrote it.
+ */
+skill: string, } } | { "type": "Tool", "value": { 
 /**
  * Its name.
  */

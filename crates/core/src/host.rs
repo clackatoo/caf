@@ -189,6 +189,13 @@ pub struct Timers {
     #[serde(default = "mcp_start_default")]
     #[cfg_attr(feature = "ts", ts(as = "Option<crate::ts::Duration>", optional))]
     pub mcp_start: Duration,
+    /// How long a chat's agent session waits to open while its skills are
+    /// read. Past it, the session opens without them, and the chat says
+    /// so ([`Note::SkillsUnread`](crate::chat::Note::SkillsUnread)). 3 s.
+    /// Recordings made before it was added read as the default.
+    #[serde(default = "skills_read_default")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<crate::ts::Duration>", optional))]
+    pub skills_read: Duration,
 }
 
 /// [`Timers::sign_in`]'s default, for hosts written before it.
@@ -204,6 +211,11 @@ fn save_default() -> Duration {
 /// [`Timers::mcp_start`]'s default, for hosts written before it.
 fn mcp_start_default() -> Duration {
     Duration::from_mins(2)
+}
+
+/// [`Timers::skills_read`]'s default, for hosts written before it.
+fn skills_read_default() -> Duration {
+    Duration::from_secs(3)
 }
 
 impl Host {
@@ -269,6 +281,7 @@ impl Default for Timers {
             sign_in: sign_in_default(),
             save: save_default(),
             mcp_start: mcp_start_default(),
+            skills_read: skills_read_default(),
         }
     }
 }

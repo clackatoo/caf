@@ -5,7 +5,7 @@
 //! deadline, whenever that changes. When woken, it does whatever is due.
 
 use super::procs::Cause;
-use super::state::{Group, Init, Open, Purpose};
+use super::state::{Group, Init, Loading, Open, Purpose, SkillLoading, SkillsRead};
 use super::{Core, report};
 use crate::chat::AppData;
 use crate::chat::AppItem;
@@ -48,6 +48,10 @@ enum Due {
     Limits,
     /// A call being stopped hasn't been said to have ended in time.
     Stopping(CallId),
+    /// A chat's skills haven't been read in time for its session.
+    SkillsRead(ChatId),
+    /// The skill a chat's next turn runs hasn't been loaded in time.
+    SkillLoad(ChatId),
 }
 
 impl<A: AppItem, D: AppData> Core<A, D> {
@@ -97,6 +101,20 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             .filter_map(|&chat| Some((self.away_at(chat)?, Due::Away(chat))));
         let limits = self.limits.wake.map(|at| (at, Due::Limits));
         let stopping = (self.stopping_deadlines()).map(|(at, call)| (at, Due::Stopping(call)));
+        let skills = self.runs.iter().flat_map(|(&chat, run)| {
+            let read = match run.skills.read {
+                SkillsRead::Asked { by, .. } => Some((by, Due::SkillsRead(chat))),
+                _ => None,
+            };
+            let load = match &run.skills.load {
+                Some(SkillLoading {
+                    state: Loading::Asked { by, .. },
+                    ..
+                }) => Some((*by, Due::SkillLoad(chat))),
+                _ => None,
+            };
+            [read, load].into_iter().flatten()
+        });
         procs
             .chain(requests)
             .chain(stops)
@@ -107,6 +125,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             .chain(away)
             .chain(limits)
             .chain(stopping)
+            .chain(skills)
     }
 
     /// The timer driver woke the core: whatever is due is done.
@@ -145,6 +164,8 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             Due::Away(chat) => self.write_away(chat, out),
             Due::Limits => self.limits_woken(now),
             Due::Stopping(call) => self.stopping_overdue(now, call, out),
+            Due::SkillsRead(chat) => self.skills_overdue(now, chat, out),
+            Due::SkillLoad(chat) => self.skill_load_overdue(now, chat, out),
             Due::Held(chat) => {
                 if let Some(run) = self.runs.get_mut(&chat) {
                     run.held_by = None;

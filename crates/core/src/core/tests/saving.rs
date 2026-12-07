@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use super::harness::{EPOCH, Script, assert_has, host, sent, with};
 use super::{CHAT, PROC, SESSION, claude_init, plain_init};
 use crate::Refused;
+use crate::change::Change;
 use crate::chat::{Chat, NoAppData};
 use crate::core::OpenChat;
 use crate::directive::StorageDirective;
@@ -1055,6 +1056,156 @@ fn a_restored_chat_has_the_apps_servers_then_cafs_and_none_named_caf() {
     assert_eq!(servers[0]["name"], "maps");
     assert_eq!(servers[1], super::serving::caf_server(CHAT));
     assert_eq!(servers.as_array().map(Vec::len), Some(2));
+}
+
+#[test]
+fn a_restored_chat_reads_its_skills_and_its_first_message_may_run_one() {
+    use crate::event::{Event, SkillEvent};
+    use crate::ids::SkillRequest;
+    use crate::skill::{SkillChoice, SkillInfo, SkillLoad, SkillSource};
+    use crate::tool::Tools;
+    let mut script = Script::new(host());
+    script.event(Event::Serving(super::serving().with_skills()));
+    let restore = RestoreChat::new(CHAT, Shelf(SHELF.to_owned()))
+        .with_tools(Tools::none().with_skills(SkillChoice::only(["review"])))
+        .trusting_project();
+    script.restore(restore).0.expect("restoring");
+    let saved = saved(&mid_turn("claude"), Some("old"), 0);
+    script.storage(1000, StorageEvent::Loaded(Box::new(saved)));
+    // Its skills are read as its session opens, which its first message
+    // asks for: a `/name` in it runs one all the same.
+    let out = script.send(CHAT, "/review").1;
+    let proc = with(&out, "start")[0]["start"].as_u64().expect("a process");
+    let init = sent(&out, "initialize")["id"].as_u64().expect("an id");
+    let out = script.answers(proc, init, &claude_init());
+    let read = with(&out, "tool");
+    assert_eq!(read.len(), 1, "{out:#?}");
+    assert_has(
+        &read[0]["tool"],
+        &json!({ "type": "ReadSkills", "value": {
+            "chat": CHAT, "cwd": "/work",
+            "choice": { "type": "Only", "value": ["review"] }, "trust_project": true,
+        } }),
+    );
+    let request = SkillRequest(
+        read[0]["tool"]["value"]["request"]
+            .as_u64()
+            .expect("a request"),
+    );
+    let review = SkillInfo::new("review", "Reviews a change.", SkillSource::Embedded);
+    let out = script.event(Event::Skills {
+        chat: CHAT,
+        event: SkillEvent::Read {
+            request,
+            skills: Ok(vec![review]),
+        },
+    });
+    let resume = sent(&out, "session/resume")["id"].as_u64().expect("an id");
+    let out = script.answers(proc, resume, &json!({ "modes": super::default_modes() }));
+    let load = with(&out, "tool");
+    assert_eq!(load[0]["tool"]["type"], "LoadSkill", "{out:#?}");
+    let request = SkillRequest(
+        load[0]["tool"]["value"]["request"]
+            .as_u64()
+            .expect("a request"),
+    );
+    let text = "Base directory for this skill: /skills/review\n\nRead the diff.".to_owned();
+    let out = script.event(Event::Skills {
+        chat: CHAT,
+        event: SkillEvent::Loaded {
+            request,
+            load: SkillLoad::Loaded { text },
+        },
+    });
+    assert_eq!(
+        sent(&out, "session/prompt")["params"]["prompt"][0]["text"],
+        "The user ran the review skill: /review\n\nBase directory for this skill: \
+         /skills/review\n\nRead the diff."
+    );
+    let turns = script.chat(CHAT)["turns"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(
+        turns
+            .last()
+            .map(|turn| turn["starter"]["value"]["skill"].clone()),
+        Some(json!("review"))
+    );
+}
+
+#[test]
+fn a_message_that_ran_a_skill_is_saved_and_restored_marked() {
+    use crate::event::{Event, SkillEvent};
+    use crate::ids::SkillRequest;
+    use crate::skill::{SkillInfo, SkillLoad, SkillSource};
+    let mut script = Script::new(host());
+    let mut store = Store::default();
+    script.event(Event::Serving(super::serving().with_skills()));
+    script.open(saved_open("claude")).0.expect("opened");
+    let out = script.answers(PROC, 1000, &claude_init());
+    let read = &with(&out, "tool")[0]["tool"]["value"];
+    let request = SkillRequest(read["request"].as_u64().expect("a request"));
+    let review = SkillInfo::new("review", "Reviews a change.", SkillSource::Embedded);
+    let out = script.event(Event::Skills {
+        chat: CHAT,
+        event: SkillEvent::Read {
+            request,
+            skills: Ok(vec![review]),
+        },
+    });
+    let new = sent(&out, "session/new")["id"].as_u64().expect("an id");
+    script.answers(
+        PROC,
+        new,
+        &json!({ "modes": super::default_modes(), "sessionId": SESSION }),
+    );
+    // A first message, the chat written whole as it ends.
+    let out = script.send(CHAT, "hello").1;
+    let prompt = sent(&out, "session/prompt")["id"].as_u64().expect("an id");
+    store.take(&script.answers(PROC, prompt, &json!({ "stopReason": "end_turn" })));
+    script.serve(&mut store, false);
+    let out = script.send(CHAT, "/review it").1;
+    let request = SkillRequest(
+        with(&out, "tool")[0]["tool"]["value"]["request"]
+            .as_u64()
+            .expect("a request"),
+    );
+    let out = script.event(Event::Skills {
+        chat: CHAT,
+        event: SkillEvent::Loaded {
+            request,
+            load: SkillLoad::Loaded {
+                text: "Base directory for this skill: /skills/review\n\nRead it.".to_owned(),
+            },
+        },
+    });
+    let prompt = sent(&out, "session/prompt")["id"].as_u64().expect("an id");
+    store.take(&script.answers(PROC, prompt, &json!({ "stopReason": "end_turn" })));
+    script.at(3000);
+    store.take(&script.woken());
+    script.serve(&mut store, false);
+    // The mark is a change of its own, in the journal.
+    let shelf = Shelf(SHELF.to_owned());
+    let journal = &store.chats[&(shelf.clone(), CHAT)].1;
+    assert!(
+        (journal.iter()).any(|entry| matches!(entry, Entry::Change(Change::TurnSkill { .. }))),
+        "{journal:#?}"
+    );
+    let saved = store.read(&shelf, CHAT).expect("saved");
+    // Restored, the message is marked as it was.
+    let mut again = Script::new(host());
+    again
+        .restore(RestoreChat::new(CHAT, Shelf(SHELF.to_owned())))
+        .0
+        .expect("restoring");
+    again.storage(1000, StorageEvent::Loaded(Box::new(saved)));
+    assert_eq!(
+        again.chat(CHAT)["turns"][1]["starter"],
+        json!({ "type": "User", "value": {
+            "parts": [{ "type": "Text", "value": "/review it" }], "skill": "review",
+        } })
+    );
 }
 
 #[test]

@@ -19,8 +19,12 @@
             "settings": [],
             "tools": {
               "caf": [],
-              "app": []
-            }
+              "app": [],
+              "skills": {
+                "type": "All"
+              }
+            },
+            "trust_project": false
           }
         }
       }
@@ -154,7 +158,8 @@
                 "type": "Text",
                 "value": "Run the tests"
               }
-            ]
+            ],
+            "skill": null
           }
         }
       }

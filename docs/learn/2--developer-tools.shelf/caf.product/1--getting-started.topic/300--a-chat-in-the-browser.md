@@ -284,6 +284,29 @@ An item of the app's own that this version of the app can't read comes
 back as an `Unknown` item whose `what` is `App`, with the `summary` it had:
 show that. Its data is kept exactly as it was, and saved back unchanged.
 
+### Skills
+
+A chat's [skills](~caf/concepts/giving-your-agent-skills) are what a
+composer offers as the user types `/`. CAF says them as the link opens,
+after the agents and the saved chats, for every chat whose skills have
+been read, and again each time a chat's agent session opens, watched or
+not:
+
+```ts
+caf.skills(chat); // undefined until CAF has said
+caf.onSkills((chat, skills) => drawSkills(chat, skills));
+const offered = (caf.skills(chat) ?? []).filter((skill) => skill.user_invocable && skill.problem === null);
+```
+
+Each is a `SkillInfo`: its `name`, `description` and `argument_hint`,
+whether the user (`user_invocable`) and the model (`model_invocable`) may
+use it, its `source`, and its `problem`, if it can't be used. They're kept
+until the chat leaves `chats`. To run one, send the message as the user
+typed it, `/release 2.4.0`: CAF finds the skill, and marks the message with
+it (`UserMessage.skill`). The reference chat view's composer does the
+menu, as [the composer](~caf/standard-interface/composer#skills) lays it
+out.
+
 ### Install and sign in
 
 Each of `caf.agents` is an `AgentStatus`: its `name`, its `install` state

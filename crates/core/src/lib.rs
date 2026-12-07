@@ -47,7 +47,9 @@
 //! driver keeps.
 //! Features 10 and 11 add tool calls ([`tool`]), whoever ran them, and
 //! serving CAF's own tools to the agent over MCP ([`mcp`],
-//! [`OpenChat::tools`](crate::OpenChat::tools)).
+//! [`OpenChat::tools`](crate::OpenChat::tools)). Skills ([`skill`]) come
+//! next, for the model and for the user: *drafted*, their types in, but
+//! nothing reads or uses skills yet.
 //!
 //! The types already hold everything the architecture fixed, so later
 //! features add behaviour without reshaping them. Items and variants
@@ -226,6 +228,7 @@ pub mod save;
 pub mod settings;
 #[cfg(test)]
 mod shape;
+pub mod skill;
 pub mod time;
 pub mod tool;
 #[cfg(feature = "ts")]

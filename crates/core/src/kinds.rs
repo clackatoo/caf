@@ -24,6 +24,7 @@ use crate::core::{Refused, SessionChoice};
 use crate::event::Exit;
 use crate::install::SignedInAs;
 use crate::question::{Answer, OptionKind, Question, QuestionKind, SlowChoice};
+use crate::skill::{SkillChoice, SkillProblem, SkillSource};
 use crate::time::{End, Window};
 use crate::tool::{
     Action, CafTool, DecidedBy, Decision, Ending, LineChange, Origin, Piece, StoppedBy,
@@ -95,6 +96,7 @@ kinds!(ToViewer {
     "Saved" => ToViewer::Saved(_),
     "Done" => ToViewer::Done { .. },
     "Usage" => ToViewer::Usage { .. },
+    "Skills" => ToViewer::Skills { .. },
 });
 
 kinds!(InstallState {
@@ -215,11 +217,13 @@ kinds!(Change {
     "QuestionGone" => Change::QuestionGone(_),
     "Settings" => Change::Settings(_),
     "TurnModel" => Change::TurnModel { .. },
+    "TurnSkill" => Change::TurnSkill { .. },
 });
 
 kinds!(Mismatch {
     "NoTurn" => Mismatch::NoTurn(_),
     "NoItem" => Mismatch::NoItem(_),
+    "NotMessage" => Mismatch::NotMessage(_),
     "NotText" => Mismatch::NotText(_),
     "NotTool" => Mismatch::NotTool(_),
     "NoQuestion" => Mismatch::NoQuestion(_),
@@ -286,6 +290,7 @@ kinds!(FailureReason {
     "BadAnswer" => FailureReason::BadAnswer,
     "Other" => FailureReason::Other,
     "SettingNotApplied" => FailureReason::SettingNotApplied,
+    "SkillUnavailable" => FailureReason::SkillUnavailable { .. },
 });
 
 kinds!(Remedy {
@@ -355,6 +360,7 @@ kinds!(CafTool {
     "Write" => CafTool::Write,
     "Bash" => CafTool::Bash,
     "TaskStop" => CafTool::TaskStop,
+    "Skill" => CafTool::Skill,
 });
 
 kinds!(Action {
@@ -364,6 +370,7 @@ kinds!(Action {
     "Run" => Action::Run { .. },
     "Stop" => Action::Stop { .. },
     "Tool" => Action::Tool { .. },
+    "UseSkill" => Action::UseSkill { .. },
 });
 
 kinds!(Piece {
@@ -421,6 +428,7 @@ kinds!(Note {
     "NotApplied" => Note::NotApplied { .. },
     "ToolsLost" => Note::ToolsLost,
     "ToolsChanged" => Note::ToolsChanged { .. },
+    "SkillsUnread" => Note::SkillsUnread { .. },
 });
 
 kinds!(QuestionKind {
@@ -496,6 +504,9 @@ impl Seen {
             self.missing::<Resolution>(),
             self.missing::<PriceLayer>(),
             self.missing::<BadQuery>(),
+            self.missing::<SkillSource>(),
+            self.missing::<SkillProblem>(),
+            self.missing::<SkillChoice>(),
         ]
         .into_iter()
         .flatten()
@@ -506,7 +517,10 @@ impl Seen {
     pub(crate) fn message_from(&mut self, message: &FromViewer) {
         self.mark(message);
         match message {
-            FromViewer::Open { open, .. } => self.mark(&open.session),
+            FromViewer::Open { open, .. } => {
+                self.mark(&open.session);
+                self.mark(&open.tools.skills);
+            }
             FromViewer::Send { message, .. } => self.message(message),
             FromViewer::Answer { answer, .. } => {
                 self.mark(answer);
@@ -546,6 +560,14 @@ impl Seen {
                 (summary.prices.iter()).for_each(|priced| self.mark(&priced.layer));
             }
             ToViewer::Agents(agents) => agents.iter().for_each(|each| self.agent(each)),
+            ToViewer::Skills { skills, .. } => {
+                for skill in skills {
+                    self.mark(&skill.source);
+                    if let Some(problem) = &skill.problem {
+                        self.mark(problem);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -591,6 +613,7 @@ impl Seen {
             Change::Appended { .. }
             | Change::OutputChanged { .. }
             | Change::TurnModel { .. }
+            | Change::TurnSkill { .. }
             | Change::Usage(_)
             | Change::TurnSpent { .. }
             | Change::Spend(_)
@@ -652,6 +675,9 @@ impl Seen {
         self.mark(life);
         if let TurnLife::Failed(failure) = life {
             self.mark(&failure.reason);
+            if let FailureReason::SkillUnavailable { why, .. } = &failure.reason {
+                self.mark(why);
+            }
             if let Some(remedy) = &failure.remedy {
                 self.mark(remedy);
             }
@@ -775,4 +801,33 @@ kinds!(PriceLayer {
 kinds!(BadQuery {
     "Zone" => BadQuery::Zone(_),
     "Period" => BadQuery::Period,
+});
+
+kinds!(SkillSource {
+    "Embedded" => SkillSource::Embedded,
+    "Folder" => SkillSource::Folder(_),
+    "Personal" => SkillSource::Personal(_),
+    "Project" => SkillSource::Project(_),
+    "Nowhere" => SkillSource::Nowhere,
+});
+
+kinds!(SkillProblem {
+    "BadName" => SkillProblem::BadName,
+    "NameMismatch" => SkillProblem::NameMismatch { .. },
+    "NoDescription" => SkillProblem::NoDescription,
+    "DescriptionTooLong" => SkillProblem::DescriptionTooLong,
+    "TooBig" => SkillProblem::TooBig,
+    "Unsupported" => SkillProblem::Unsupported(_),
+    "ShellLines" => SkillProblem::ShellLines,
+    "NumberedArguments" => SkillProblem::NumberedArguments,
+    "BadFrontmatter" => SkillProblem::BadFrontmatter(_),
+    "Unreadable" => SkillProblem::Unreadable(_),
+    "Missing" => SkillProblem::Missing,
+    "TooSlow" => SkillProblem::TooSlow { .. },
+});
+
+kinds!(SkillChoice {
+    "All" => SkillChoice::All,
+    "Only" => SkillChoice::Only(_),
+    "None" => SkillChoice::None,
 });

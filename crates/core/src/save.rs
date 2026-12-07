@@ -132,6 +132,10 @@ pub struct Header {
 )]
 #[serde(tag = "type", content = "value")]
 #[serde(bound = "A: AppItem, D: AppData")]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "nearly every entry is a change: boxing it would box nearly every entry to make the rare others smaller"
+)]
 pub enum Entry<A: AppItem = NoAppItems, D: AppData = NoAppData> {
     /// A change to its record, as viewers get them, but squashed: a
     /// save's worth of streamed words to one item is one change.
@@ -167,6 +171,13 @@ pub struct RestoreChat {
     /// aren't saved. Recordings made before it was added read as none.
     #[serde(default)]
     pub tools: Tools,
+    /// Whether it trusts its project, as
+    /// [`OpenChat::trust_project`](crate::OpenChat::trust_project): given
+    /// again, as it isn't saved. Recordings made before it was added read
+    /// as false.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub trust_project: bool,
 }
 
 impl RestoreChat {
@@ -179,6 +190,7 @@ impl RestoreChat {
             mcp_servers: Vec::new(),
             instructions: None,
             tools: Tools::none(),
+            trust_project: false,
         }
     }
 
@@ -186,6 +198,14 @@ impl RestoreChat {
     #[must_use]
     pub fn with_tools(mut self, tools: Tools) -> Self {
         self.tools = tools;
+        self
+    }
+
+    /// The same, trusting its project
+    /// ([`trust_project`](Self::trust_project)).
+    #[must_use]
+    pub fn trusting_project(mut self) -> Self {
+        self.trust_project = true;
         self
     }
 }

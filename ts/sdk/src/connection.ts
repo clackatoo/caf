@@ -20,6 +20,7 @@ import type {
   SavedChat,
   SettingChoice,
   Shelf,
+  SkillInfo,
   Summary,
   TurnId,
   UsageQuery,
@@ -34,6 +35,7 @@ import {
   isRecord,
   isRights,
   isSaved,
+  isSkillInfo,
   isStatus,
   isString,
   isSummary,
@@ -214,6 +216,9 @@ export class Connection {
   readonly #savedListeners = new Set<(saved: readonly DeepReadonly<SavedChat>[]) => void>();
   readonly #chatListeners = new Set<(chats: readonly Readonly<ChatSummary>[]) => void>();
   readonly #agentListeners = new Set<(agents: readonly DeepReadonly<AgentStatus>[]) => void>();
+  /** Each chat's skills, as CAF last said. */
+  readonly #skills = new Map<ChatId, readonly DeepReadonly<SkillInfo>[]>();
+  readonly #skillListeners = new Set<(chat: ChatId, skills: readonly DeepReadonly<SkillInfo>[]) => void>();
   readonly #closeListeners = new Set<() => void>();
   #closed = false;
   #nextRequest = 1;
@@ -388,6 +393,28 @@ export class Connection {
    */
   get may(): Readonly<Rights> {
     return this.#may;
+  }
+
+  /**
+   * A chat's skills, as CAF last said, those that can't be used included,
+   * in the order the model is told of them: what a composer offers as
+   * `/name`. CAF says them as the link opens, for each chat whose skills
+   * have been read, and each time a chat's agent session opens: so they're
+   * undefined until its session first has, and again once the chat has
+   * left the list of chats. Read-only.
+   */
+  skills(chat: ChatId): readonly DeepReadonly<SkillInfo>[] | undefined {
+    return this.#skills.get(chat);
+  }
+
+  /**
+   * Calls `listener` with a chat's skills each time CAF says them, for
+   * any chat, watched or not. Returns a function that stops it.
+   */
+  onSkills(listener: (chat: ChatId, skills: readonly DeepReadonly<SkillInfo>[]) => void): () => void {
+    const each = (chat: ChatId, skills: readonly DeepReadonly<SkillInfo>[]) => listener(chat, skills);
+    this.#skillListeners.add(each);
+    return () => void this.#skillListeners.delete(each);
   }
 
   /** Calls `listener` with the open chats each time the list changes. Returns a function that stops it. */
@@ -651,6 +678,10 @@ export class Connection {
     switch (message.type) {
       case "Chats": {
         if (!isArrayOf(value, isSummary)) return this.#end();
+        // A chat that has left the list has no skills any more. One not
+        // in it yet keeps them: they may be said before it's listed.
+        const listed = new Set(value.map((chat) => chat.id));
+        for (const chat of this.#chats) if (!listed.has(chat.id)) this.#skills.delete(chat.id);
         this.#chats = value;
         for (const listener of [...this.#chatListeners]) call(listener, value);
         return;
@@ -712,6 +743,13 @@ export class Connection {
           return this.#end();
         }
         return pending.resolve(value.summary);
+      }
+      case "Skills": {
+        if (!isRecord(value) || !isString(value.chat) || !isArrayOf(value.skills, isSkillInfo)) return this.#end();
+        const { chat, skills } = value;
+        this.#skills.set(chat, skills);
+        for (const listener of [...this.#skillListeners]) call((skills) => listener(chat, skills), skills);
+        return;
       }
       case "Welcome":
       case "NoCommonVersion":
@@ -804,6 +842,7 @@ export class Connection {
     this.#chatListeners.clear();
     this.#agentListeners.clear();
     this.#savedListeners.clear();
+    this.#skillListeners.clear();
     try {
       this.#transport.close();
     } catch {
@@ -927,6 +966,7 @@ const KNOWN = new Set([
   "Saved",
   "Done",
   "Usage",
+  "Skills",
 ]);
 
 /** A message from CAF as far as `{ type, value }`, or null if it isn't one. */

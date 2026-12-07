@@ -24,6 +24,7 @@ mod serving;
 mod settings;
 mod setup;
 mod shared;
+mod skills;
 mod stop;
 mod stopping;
 mod traces;

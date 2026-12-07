@@ -152,7 +152,7 @@ a `ToolError`:
 | --- | --- |
 | `BadName` | Has a character other than `A-Z`, `a-z`, `0-9`, `_` and `-`, or is empty, or longer than 54 bytes: Claude names a tool `mcp__caf__` and its name, and Claude's API takes names of at most 64 bytes. |
 | `Taken` | Is another of the app's tools', in any case: `trim` and `Trim` can't both be. |
-| `Cafs` | Is one of CAF's own, in any case: no tool may be called `read` or `TaskStop`. |
+| `Cafs` | Is one of CAF's own, in any case, those CAF adds itself included: no tool may be called `read`, `TaskStop` or `skill`. |
 | `BadSchema` | Isn't an object's. |
 
 The tool's input is its `Input` type: serde reads it from the model's
@@ -434,4 +434,10 @@ async fn trimming_answers_and_leaves_the_edit() {
 
 The debugger has a tool of its own, `word_count`, given to every chat
 given CAF's tools: a small example to read (see
-[The debugger](~caf/getting-started/the-debugger)).
+[The debugger](~caf/getting-started/the-debugger)). Its example skill,
+`summarise`, uses it.
+
+Tools are code the agent calls; a
+[skill](~caf/concepts/giving-your-agent-skills) is instructions it reads.
+A skill can tell the agent how and when to use your tools, without making
+their descriptions longer for every chat.

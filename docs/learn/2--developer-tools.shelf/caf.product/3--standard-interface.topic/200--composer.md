@@ -1,13 +1,14 @@
 ---
 title: The Composer
 type: reference
-description: Where the user writes to the agent, as every CAF app should draw it. Its parts, every state it can be in, the settings menu, messages that wait, settings changes held until a turn ends, the context ring, and what the user can't do, with the words for each and what CAF tells the app.
+description: Where the user writes to the agent, as every CAF app should draw it. Its parts, every state it can be in, the settings menu, the skills menu as the user types /, messages that wait, settings changes held until a turn ends, the context ring, and what the user can't do, with the words for each and what CAF tells the app.
 related:
   - caf/standard-interface/overview
   - caf/standard-interface/transcript
   - caf/standard-interface/agents
   - caf/standard-interface/usage
   - caf/getting-started/choosing-the-model
+  - caf/concepts/giving-your-agent-skills
 ---
 
 The composer is where the user writes to the agent. It sits at the foot of
@@ -36,6 +37,7 @@ bottom. Nothing sits above the text inside the box.
 | The round button | Bottom right, after the ring | **Send**, or **Stop** while a turn runs or the chat opens, and the box is empty. |
 | The tray | Above the box | Messages waiting to be sent, why a message couldn't be sent, or that the chat is archived. |
 | What's attached | Between the tray and the box, joined to the box | A question waiting on the user, or the agent banner. Only one at a time. |
+| The skills menu | Over the tray, joined to the box | The chat's skills, while the user types `/` and a name. See [Skills](#skills). |
 
 From the top, then: the tray, then what's attached, then the box.
 
@@ -324,6 +326,61 @@ empty, and is then left out.
 **None offered.** An agent that offers no settings shows only its mark and
 name, with nothing to open.
 
+## Skills
+
+A chat may have [skills](~caf/concepts/giving-your-agent-skills): written
+instructions the agent reads when it needs them. The user runs one by
+starting a message with `/` and its name, then what to give it:
+*/release 2.4.0*. The composer helps them type it.
+
+**The menu.** Typing `/` as the first thing in the box, after any white
+space, opens a menu of the chat's skills the user may run, over the tray
+and joined to the box, as a question attaches. It lists them in the order
+CAF gives, each on one line:
+
+- its name, `/release`, in a monospace font;
+- what to give it, its `argument_hint`, such as *[version]*, muted, in a
+  monospace font, if it has one;
+- its description, muted, cut to the line with *…*.
+
+The first is chosen, marked with the accent down its left. The menu is no
+taller than seven lines, and scrolls.
+
+**Narrowing.** Each letter typed after the `/` narrows it: names that
+start with what's typed first, then names that hold it elsewhere. Once
+nothing matches, or a space follows the name, the menu goes, and the
+message is what was typed.
+
+**Choosing.** **↑** and **↓** move, round from the last to the first.
+**Enter** or **Tab** puts the one chosen in the box, as `/release `, with a
+space after it, for the user to write what to give it: it sends nothing.
+A click chooses too. **Escape** closes the menu until the text changes,
+so Enter then sends what was typed.
+
+**What's offered.** Only the skills the user may run (`user_invocable`)
+that can be used (no `problem`). One only the model may use isn't, nor is
+one that can't be used: an app that shows a chat's skills elsewhere, such
+as in its settings, shows those with why, in the words
+[the transcript](~caf/standard-interface/transcript#failing) gives each
+reason. A chat with no skills to offer has no menu: `/` is
+typed as any other character.
+
+**CAF decides what runs, not the menu.** Sent, a message that starts with
+`/` and the name of one of the chat's skills the user may run runs it,
+whether it was chosen from the menu or typed; anything else is sent as
+plain text, as the user may mean a path. The message goes as a message
+does: it waits behind a running turn, and couldn't-send's words are the
+same. If the skill can't be loaded as it's sent, the turn fails, saying
+why, as [the transcript](~caf/standard-interface/transcript#a-message-that-ran-a-skill)
+shows.
+
+**Before CAF has said.** CAF says a chat's skills (`ToViewer::Skills`) as
+its agent session opens, each time it opens again, and to a viewer as it
+connects. Until then the menu has nothing to offer: a new or restored
+chat's has nothing until its first message has opened its session. A
+message typed with `/name` meanwhile still runs the skill: CAF decides
+once it has read them, just before the message goes to the agent.
+
 ## What the chat allows
 
 ![Waiting for the agent](composer-gate.webp "The agent banner attached to the composer")
@@ -420,6 +477,9 @@ its first clause (*Message Claude*), the settings control may shorten
 composing, Enter does nothing, so a user typing in Japanese, say, never sends
 half a word.
 
+While the [skills menu](#skills) is open, **↑** and **↓** move in it,
+**Enter** and **Tab** choose, and **Escape** closes it: none of them sends.
+
 ## What CAF tells the app
 
 | What the composer shows | Where it comes from |
@@ -437,3 +497,5 @@ half a word.
 | Why the settings couldn't be learned | `AgentStatus.settings`'s `Failed`, a `LearnFailure`; the system's words in `CouldNotStart.error`, the agent's in `Refused.message`. |
 | **Learn them now** | The viewer's `agents` right; `Core::learn_settings`. |
 | The agent banner | The agent's status, as [Agents](~caf/standard-interface/agents) describes. |
+| The skills menu | `ToViewer::Skills`, each time a chat's are read: each `SkillInfo`'s `name`, `argument_hint` and `description`, offered if `user_invocable` and its `problem` is none. The TypeScript SDK keeps them: `Connection.skills(chat)`, `onSkills`. |
+| Running a skill | Sending the message as typed, `Part::Text`: CAF finds the `/name` just before the message goes to the agent, and marks the message with it once the skill has loaded (`Change::TurnSkill`, setting `UserMessage.skill`). |

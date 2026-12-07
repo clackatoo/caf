@@ -12,7 +12,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::chat::{
-    AppItem, Chat, ChatState, Item, ItemKind, NoAppItems, ToolCall, Turn, TurnLife, Usage,
+    AppItem, Chat, ChatState, Item, ItemKind, NoAppItems, Starter, ToolCall, Turn, TurnLife, Usage,
 };
 use crate::ids::{ChangeNo, ItemId, QuestionId, TurnId};
 use crate::question::Question;
@@ -85,6 +85,16 @@ pub enum Change<A: AppItem = NoAppItems> {
         turn: TurnId,
         /// The model that answers it.
         model: ModelUsed,
+    },
+    /// A message turned out to run one of its chat's skills, by starting
+    /// with `/name`, as it was about to be sent: its
+    /// [`skill`](crate::chat::UserMessage::skill). Sent once the skill has
+    /// loaded, before the message goes to the agent.
+    TurnSkill {
+        /// The turn: the user's message.
+        turn: TurnId,
+        /// The skill, by name.
+        skill: String,
     },
     /// An item was added to a turn.
     ItemAdded {
@@ -184,6 +194,8 @@ pub enum Mismatch {
     NoTurn(TurnId),
     /// No item has this id.
     NoItem(ItemId),
+    /// A skill was marked on a turn that isn't the user's message.
+    NotMessage(TurnId),
     /// Words were appended to an item that isn't words or thinking.
     NotText(ItemId),
     /// A tool changed that isn't a tool call.
@@ -224,6 +236,10 @@ impl<A: AppItem> Chat<A> {
                 each.window.end = *end;
             }
             Change::TurnModel { turn, model } => self.turn_mut(*turn)?.model = Some(model.clone()),
+            Change::TurnSkill { turn, skill } => match &mut self.turn_mut(*turn)?.starter {
+                Starter::User(message) => message.skill = Some(skill.clone()),
+                _ => return Err(Mismatch::NotMessage(*turn)),
+            },
             Change::ItemAdded { turn, item } => self.turn_mut(*turn)?.items.push(item.clone()),
             Change::Appended { item, text } => match &mut self.item_mut(*item)?.kind {
                 ItemKind::Words(words) | ItemKind::Thinking(words) => words.push_str(text),

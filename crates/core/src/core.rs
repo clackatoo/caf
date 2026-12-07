@@ -14,6 +14,7 @@ mod saving;
 mod sessions;
 mod settings;
 mod setup;
+mod skills;
 mod spending;
 mod state;
 mod timers;
@@ -196,6 +197,17 @@ pub struct OpenChat {
     /// Recordings made before it was added read as none.
     #[serde(default)]
     pub tools: Tools,
+    /// Whether the chat trusts its project: whether its skills
+    /// ([`Tools::skills`]) include the project's, from `.agents/skills` in
+    /// its folder and those above it, up to its repository's root, if the
+    /// app looks there. Those are anyone's who wrote to the project, so
+    /// they're read only if the app says so. False (the default) leaves
+    /// them out. Not saved: the host gives it again when it restores the
+    /// chat ([`RestoreChat::trust_project`](crate::save::RestoreChat::trust_project)).
+    /// Recordings made before it was added read as false.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub trust_project: bool,
 }
 
 impl OpenChat {
@@ -212,6 +224,7 @@ impl OpenChat {
             instructions: None,
             settings: Vec::new(),
             tools: Tools::none(),
+            trust_project: false,
         }
     }
 
@@ -219,6 +232,14 @@ impl OpenChat {
     #[must_use]
     pub fn with_tools(mut self, tools: Tools) -> Self {
         self.tools = tools;
+        self
+    }
+
+    /// The same, trusting its project
+    /// ([`trust_project`](Self::trust_project)).
+    #[must_use]
+    pub fn trusting_project(mut self) -> Self {
+        self.trust_project = true;
         self
     }
 }
@@ -441,6 +462,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             Event::Limits(limits) => self.limits_given(now, limits),
             Event::Serving(serving) => self.serving_given(serving, out),
             Event::Relay { chat, change } => self.relay_changed(now, chat, change, out),
+            Event::Skills { chat, event } => self.skill_event(now, chat, event, out),
         }
         self.finish(now, out);
     }
@@ -1052,6 +1074,16 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         self.chats.get(&chat)
     }
 
+    /// A chat's skills ([`skill`](crate::skill)), as last read, in the
+    /// order the model is told of them, those that can't be used included:
+    /// none until they've been read, as its agent session first opens.
+    /// `None` if there's no such chat.
+    #[must_use]
+    pub fn skills(&self, chat: ChatId) -> Option<&[crate::skill::SkillInfo]> {
+        self.chats.get(&chat)?;
+        Some(self.runs.get(&chat).map_or(&[], |run| &run.skills.known))
+    }
+
     /// Every chat, oldest first.
     pub fn chats(&self) -> impl Iterator<Item = &Chat<A>> {
         self.chats.values()
@@ -1113,8 +1145,12 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             HostCommand::Send {
                 chat,
                 turn,
-                message,
-            } => self.send_as(now, chat, turn, Starter::User(message), out),
+                mut message,
+            } => {
+                // Only CAF says a message ran a skill, never the app.
+                message.skill = None;
+                self.send_as(now, chat, turn, Starter::User(message), out)
+            }
             HostCommand::Notify { chat, turn, text } => {
                 self.send_as(now, chat, turn, Starter::Notice(text), out)
             }

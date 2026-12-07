@@ -104,6 +104,13 @@ chats a viewer restores. A chat restored without them has none.
 Giving a chat tools while serving is off (`Relay::None`) is refused
 (`Refused::ToolsNotServed`).
 
+A chat may use every one of the app's
+[skills](~caf/concepts/giving-your-agent-skills) unless its `Tools` say
+otherwise (`Tools::with_skills`), and is served CAF's Skill tool if it has
+any, even with none of CAF's other tools. Whether it may read its project's
+skills is `OpenChat::trusting_project`, which only your program can say.
+Neither is saved: give them again as you restore it.
+
 For a chat with tools, CAF adds its `caf` server to the MCP servers it gives
 the agent, and tells the agent about them in its instructions, in place of
 saying it has none. The server lists CAF's tools first, then the app's, in

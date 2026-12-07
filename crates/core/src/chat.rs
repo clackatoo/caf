@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::ids::{AgentName, AgentSessionId, ChatId, ItemId, TurnId};
 use crate::question::Question;
 use crate::settings::{ModelUsed, SettingChoice, Settings};
+use crate::skill::SkillProblem;
 use crate::time::{Wall, Window};
 
 pub use crate::tool::{ToolCall, ToolKind, ToolStatus};
@@ -358,6 +359,14 @@ pub enum Starter {
 pub struct UserMessage {
     /// Its parts, in order.
     pub parts: Vec<Part>,
+    /// The skill it ran, by name, if it began with `/name` for one of its
+    /// chat's ([`skill`](crate::skill)): the message is kept as the user
+    /// typed it, and the agent was sent it with the skill's text. Set by
+    /// CAF alone: one an app or a viewer sets is ignored. Saves and
+    /// recordings made before it was added read as none.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub skill: Option<String>,
 }
 
 impl UserMessage {
@@ -366,6 +375,7 @@ impl UserMessage {
     pub fn text(text: impl Into<String>) -> Self {
         Self {
             parts: vec![Part::Text(text.into())],
+            skill: None,
         }
     }
 }
@@ -458,6 +468,16 @@ pub enum FailureReason {
     /// the agent, if the agent offers it, which is sent first, and
     /// otherwise to what the agent uses: sending it again uses that.
     SettingNotApplied,
+    /// The message began with `/name` for one of the chat's skills, and
+    /// the skill couldn't be loaded, so the message wasn't sent: the skill
+    /// had gone, couldn't be used, or couldn't be read.
+    SkillUnavailable {
+        /// The skill, by name.
+        skill: String,
+        /// Why: [`Missing`](SkillProblem::Missing) if it had gone, and
+        /// [`Unreadable`](SkillProblem::Unreadable) if reading it failed.
+        why: SkillProblem,
+    },
     /// Anything else the agent reported.
     Other,
 }
@@ -614,6 +634,15 @@ pub enum Note {
         changed: Vec<crate::tool::ToolNamed>,
         /// The tools the session had and isn't served now.
         removed: Vec<crate::tool::ToolNamed>,
+    },
+    /// The chat's skills couldn't be read as its agent's session opened,
+    /// as reading them failed or took longer than
+    /// [`Timers::skills_read`](crate::host::Timers::skills_read), so the
+    /// session opened without them: they're read again when it's opened
+    /// again.
+    SkillsUnread {
+        /// Why, in CAF's own words.
+        why: String,
     },
 }
 

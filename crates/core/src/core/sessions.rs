@@ -63,6 +63,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             .collect::<Option<Vec<_>>>()
             .ok_or(Refused::Unsendable)?;
         let app_tools = self.app_tools_given(open.tools.app)?;
+        let gave_skill = open.tools.caf.contains(&crate::tool::CafTool::Skill);
         let caf_tools = crate::tool::Tools::served(open.tools.caf, !app_tools.is_empty());
         mcp_sent.extend(self.caf_server(chat, &caf_tools, &app_tools)?);
         check_instructions(open.instructions.as_deref())?;
@@ -76,6 +77,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             report(out, Level::Warn, format!("chat {} is already open", chat.0));
             return Ok(());
         }
+        self.tell_of_skills(chat, (&open.tools.skills, gave_skill), out);
         // A numbered id, as recordings made before chats had UUIDs hold,
         // came from the counter every other id does.
         if let Ok(number) = u64::try_from(chat.0.as_u128()) {
@@ -139,6 +141,11 @@ impl<A: AppItem, D: AppData> Core<A, D> {
                 app_tools,
                 tools_lost: false,
                 given: None,
+                skills: super::state::ChatSkills {
+                    choice: open.tools.skills,
+                    trust_project: open.trust_project,
+                    ..super::state::ChatSkills::default()
+                },
             },
         );
         self.serve(chat, out);
@@ -259,6 +266,13 @@ impl<A: AppItem, D: AppData> Core<A, D> {
                 out,
             );
         }
+        // Its skills are read first, as the model's told of them.
+        if !self.skills_ready(now, chat, out) {
+            return;
+        }
+        let Some(run) = self.runs.get(&chat) else {
+            return;
+        };
         let how = match &run.session {
             None => How::New,
             Some(_) if caps.resume => How::Resume,
@@ -270,6 +284,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         let tools_note = (how != How::New)
             .then(|| self.tools_note_for(chat, &profile))
             .flatten();
+        let skills = self.skills_listing(chat);
         let Some(run) = self.runs.get_mut(&chat) else {
             return;
         };
@@ -294,9 +309,10 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             params["sessionId"] = json!(session.0);
         }
         let mut own = own_instructions(&self.host.name, &run.caf_tools, &run.app_tools);
-        if let Some(note) = tools_note {
+        // Then the skills it may use, before the app's own instructions.
+        for paragraph in tools_note.into_iter().chain(skills) {
             own.push_str("\n\n");
-            own.push_str(&note);
+            own.push_str(&paragraph);
         }
         let mcp_start = self.host.timers.mcp_start;
         if let Some(meta) = profile.stripped(&own, run.instructions.as_deref(), mcp_start) {
@@ -468,6 +484,9 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         result: &Value,
         out: &mut Vec<Directive<A, D>>,
     ) {
+        // It opened with the skills read for it: they're read again as it
+        // next opens.
+        self.skills_due(chat);
         let Some(run) = self.runs.get_mut(&chat) else {
             return;
         };
@@ -573,6 +592,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         run.open = Open::Idle;
         run.held_by = None;
         let running = run.running.take();
+        run.skills.read = super::state::SkillsRead::Due;
         let slow = run.slow;
         self.end_replay(chat);
         if let Some(question) = slow {
@@ -808,6 +828,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         }
         run.held_by = None;
         let slow = run.slow;
+        self.skills_due(chat);
         self.end_replay(chat);
         if let Some(question) = slow {
             self.unask_slow(chat, question);
@@ -861,6 +882,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             _ => None,
         };
         run.open = Open::Idle;
+        run.skills.read = super::state::SkillsRead::Due;
         // A setting being sent is waited for no more: its answer, or its
         // watchdog, changes nothing of the chat.
         run.choosing.asked = None;
@@ -943,6 +965,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             self.wind_down(now, chat, TurnLife::CutOff, out);
             if let Some(run) = self.runs.get_mut(&chat) {
                 run.open = Open::Idle;
+                run.skills.read = super::state::SkillsRead::Due;
             }
             self.set_state(
                 chat,

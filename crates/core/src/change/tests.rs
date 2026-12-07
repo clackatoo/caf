@@ -2,7 +2,7 @@
 //! Each writes a conformance fixture (see [`fixtures`]).
 
 use crate::change::{Change, Mismatch, Numbered};
-use crate::chat::{Chat, ChatState, Item, ItemKind, Lost, ToolStatus, TurnLife, Usage};
+use crate::chat::{Chat, ChatState, Item, ItemKind, Lost, Starter, ToolStatus, TurnLife, Usage};
 use crate::fixtures::{self, After};
 use crate::ids::{ChangeNo, ItemId, QuestionId, TurnId};
 use crate::settings::{ModelUsed, SettingChoice};
@@ -164,6 +164,55 @@ fn a_turn_sent_says_its_model() {
     });
     assert_eq!(chat.turns[1].model, Some(model));
     assert_eq!(chat.turns[0], two_turns().turns[0]);
+}
+
+#[test]
+fn a_message_is_marked_with_the_skill_it_ran() {
+    let chat = applied(Change::TurnSkill {
+        turn: TurnId(5),
+        skill: "review".into(),
+    });
+    let Starter::User(message) = &chat.turns[1].starter else {
+        panic!("turn 5 is a message");
+    };
+    assert_eq!(message.skill.as_deref(), Some("review"));
+    assert_eq!(message.parts, crate::shape::message().parts);
+    assert_eq!(chat.turns[0], two_turns().turns[0]);
+}
+
+#[test]
+fn a_skill_marked_on_what_isnt_a_message_is_refused() {
+    misfits(
+        "skill-of-no-turn",
+        Change::TurnSkill {
+            turn: TurnId(99),
+            skill: "review".into(),
+        },
+        Mismatch::NoTurn(TurnId(99)),
+    );
+    // A notice ran no skill.
+    let mut chat = two_turns();
+    chat.turns[1].starter = Starter::Notice("Job 1 ended.".into());
+    let picture = chat.clone();
+    let change = numbered(
+        1,
+        Change::TurnSkill {
+            turn: TurnId(5),
+            skill: "review".into(),
+        },
+    );
+    let mismatch = Mismatch::NotMessage(TurnId(5));
+    assert_eq!(chat.apply(&change.change), Err(mismatch.clone()));
+    assert_eq!(chat, picture, "the chat is unchanged");
+    let text = fixtures::text(
+        &picture,
+        ChangeNo(5),
+        [(&change, After::Mismatch(&mismatch))],
+    );
+    fixtures::check(
+        &format!("{}--skill-of-a-notice.json", fixtures::test_name()),
+        &text,
+    );
 }
 
 #[test]

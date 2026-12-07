@@ -617,6 +617,17 @@ fn definition(tool: CafTool, tools: &[CafTool]) -> Value {
             false,
             false,
         ),
+        CafTool::Skill => (
+            "Use skill",
+            SKILL.to_owned(),
+            json!({
+                "skill": text("The skill name. E.g., \"commit\", \"review-pr\", or \"pdf\""),
+                "args": text("Optional arguments for the skill"),
+            }),
+            vec!["skill"],
+            true,
+            false,
+        ),
     };
     json!({
         "name": tool.name(),
@@ -684,6 +695,30 @@ const TASK_STOP: &str = "
 - Returns a success or failure status
 - Use this tool when you need to terminate a long-running task
 ";
+
+/// Skill's description: Claude Code 2.1's own, less what it says of
+/// plugins' qualified names and its built-in commands, which CAF hasn't,
+/// and saying the skills are listed in the system prompt, where CAF lists
+/// them, and how a skill the user ran begins.
+const SKILL: &str = "Execute a skill within the main conversation
+
+When users ask you to perform tasks, check if any of the available skills match. Skills provide specialized capabilities and domain knowledge.
+
+When users reference a \"slash command\" or \"/<something>\" (e.g., \"/commit\", \"/review-pr\"), they are referring to a skill. Use this tool to invoke it.
+
+How to invoke:
+- Use this tool with the skill name and optional arguments
+- Examples:
+  - `skill: \"pdf\"` - invoke the pdf skill
+  - `skill: \"commit\", args: \"-m 'Fix bug'\"` - invoke with arguments
+  - `skill: \"review-pr\", args: \"123\"` - invoke with arguments
+
+Important:
+- Available skills are listed in the system prompt
+- When a skill matches the user's request, this is a BLOCKING REQUIREMENT: invoke the relevant Skill tool BEFORE generating any other response about the task
+- NEVER mention a skill without actually calling this tool
+- Do not invoke a skill that is already running
+- If the user's message begins \"The user ran the <name> skill\", the skill has ALREADY been loaded - follow the instructions directly instead of calling this tool again";
 
 /// Bash's description, given `tools`: Claude Code 2.1's own, adapted. It
 /// points to Read, Edit and Write only if they're given, and never to
