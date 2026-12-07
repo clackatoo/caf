@@ -217,11 +217,13 @@ kinds!(Change {
     "QuestionGone" => Change::QuestionGone(_),
     "Settings" => Change::Settings(_),
     "TurnModel" => Change::TurnModel { .. },
+    "TurnSkill" => Change::TurnSkill { .. },
 });
 
 kinds!(Mismatch {
     "NoTurn" => Mismatch::NoTurn(_),
     "NoItem" => Mismatch::NoItem(_),
+    "NotMessage" => Mismatch::NotMessage(_),
     "NotText" => Mismatch::NotText(_),
     "NotTool" => Mismatch::NotTool(_),
     "NoQuestion" => Mismatch::NoQuestion(_),
@@ -611,6 +613,7 @@ impl Seen {
             Change::Appended { .. }
             | Change::OutputChanged { .. }
             | Change::TurnModel { .. }
+            | Change::TurnSkill { .. }
             | Change::Usage(_)
             | Change::TurnSpent { .. }
             | Change::Spend(_)

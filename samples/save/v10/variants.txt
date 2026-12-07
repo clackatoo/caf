@@ -158,6 +158,8 @@ change<TurnLife>.value.life<Waiting> {type}
 change<TurnModel> {type, value}
 change<TurnModel>.value {turn, model}
 change<TurnModel>.value.model {id, name}
+change<TurnSkill> {type, value}
+change<TurnSkill>.value {turn, skill}
 change<TurnSpent> {type, value}
 change<TurnSpent>.value {turn, usage}
 change<TurnSpent>.value.usage {models, cost, fast}

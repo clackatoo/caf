@@ -465,6 +465,8 @@ pub(super) enum SkillsRead {
 pub(super) struct SkillLoading {
     /// The turn.
     pub(super) turn: TurnId,
+    /// The skill, by name.
+    pub(super) skill: String,
     /// Where it is.
     pub(super) state: Loading,
 }

@@ -47,7 +47,15 @@ turn: TurnId,
 /**
  * The model that answers it.
  */
-model: ModelUsed, } } | { "type": "ItemAdded", "value": { 
+model: ModelUsed, } } | { "type": "TurnSkill", "value": { 
+/**
+ * The turn: the user's message.
+ */
+turn: TurnId, 
+/**
+ * The skill, by name.
+ */
+skill: string, } } | { "type": "ItemAdded", "value": { 
 /**
  * The turn.
  */

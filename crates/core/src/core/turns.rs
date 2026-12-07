@@ -72,11 +72,11 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         self.call_off_shutdown(now);
         self.end_agent_turn(now, chat);
         self.release_notices(chat);
-        // A message that begins with `/name` for one of the chat's skills
-        // runs it: only CAF says so.
+        // Whether a message runs a skill is CAF's to say, as it's about to
+        // be sent, once the chat's skills are read.
         let starter = match starter {
             Starter::User(mut message) => {
-                message.skill = self.skill_run_by(chat, &message);
+                message.skill = None;
                 Starter::User(message)
             }
             starter => starter,
@@ -196,10 +196,13 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             return;
         };
         let prompt: Vec<Value> = match self.turn(chat, turn).map(|each| &each.starter) {
-            // One that runs a skill goes once the skill is loaded.
-            Some(Starter::User(message)) if message.skill.is_some() => {
+            // One that begins with `/name` for one of the chat's skills
+            // goes once the skill is loaded.
+            Some(Starter::User(message))
+                if let Some(skill) =
+                    (message.skill.clone()).or_else(|| self.skill_run_by(chat, message)) =>
+            {
                 let message = message.clone();
-                let skill = message.skill.clone().unwrap_or_default();
                 match self.skill_prompt(now, chat, turn, (&message, &skill), out) {
                     Some(text) => vec![json!({ "type": "text", "text": text })],
                     None => return,

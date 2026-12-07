@@ -2822,6 +2822,16 @@
           {
             "no": 49,
             "change": {
+              "type": "TurnSkill",
+              "value": {
+                "turn": 19,
+                "skill": "review"
+              }
+            }
+          },
+          {
+            "no": 50,
+            "change": {
               "type": "TurnModel",
               "value": {
                 "turn": 19,
@@ -2833,7 +2843,7 @@
             }
           },
           {
-            "no": 50,
+            "no": 51,
             "change": {
               "type": "ItemAdded",
               "value": {
@@ -2920,7 +2930,7 @@
             }
           },
           {
-            "no": 51,
+            "no": 52,
             "change": {
               "type": "Appended",
               "value": {
@@ -2930,7 +2940,7 @@
             }
           },
           {
-            "no": 52,
+            "no": 53,
             "change": {
               "type": "ToolChanged",
               "value": {
@@ -3006,7 +3016,7 @@
             }
           },
           {
-            "no": 53,
+            "no": 54,
             "change": {
               "type": "OutputChanged",
               "value": {
@@ -3021,7 +3031,7 @@
             }
           },
           {
-            "no": 54,
+            "no": 55,
             "change": {
               "type": "ItemEnded",
               "value": {
@@ -3034,7 +3044,7 @@
             }
           },
           {
-            "no": 55,
+            "no": 56,
             "change": {
               "type": "Usage",
               "value": {
@@ -3045,7 +3055,7 @@
             }
           },
           {
-            "no": 56,
+            "no": 57,
             "change": {
               "type": "QuestionAsked",
               "value": {
@@ -3076,14 +3086,14 @@
             }
           },
           {
-            "no": 57,
+            "no": 58,
             "change": {
               "type": "QuestionGone",
               "value": 26
             }
           },
           {
-            "no": 58,
+            "no": 59,
             "change": {
               "type": "TurnSpent",
               "value": {
@@ -3123,7 +3133,7 @@
             }
           },
           {
-            "no": 59,
+            "no": 60,
             "change": {
               "type": "Spend",
               "value": {

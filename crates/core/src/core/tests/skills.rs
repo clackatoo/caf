@@ -397,8 +397,13 @@ fn a_message_that_runs_a_skill_is_sent_with_it_and_kept_as_typed() {
     let mut script = with_skills();
     let (turn, out) = script.send(CHAT, "  /review src/main.rs  ");
     let turn = turn.expect("sent");
-    // Loaded first: nothing goes to the agent yet.
+    // Loaded first: nothing goes to the agent yet, and the message is as
+    // typed, marked once the skill loads.
     assert!(with(&out, "write").is_empty(), "{out:#?}");
+    assert_eq!(
+        script.chat(CHAT)["turns"][0]["starter"],
+        user_starter("  /review src/main.rs  ", None)
+    );
     let load = the_directive(&out, "LoadSkill");
     assert_eq!(
         load,
@@ -425,6 +430,39 @@ fn a_message_that_runs_a_skill_is_sent_with_it_and_kept_as_typed() {
         user_starter("  /review src/main.rs  ", Some("review"))
     );
     assert_eq!(sent_turn["life"], kind("Running"));
+}
+
+#[test]
+fn a_message_sent_before_the_chats_skills_are_read_still_runs_one() {
+    let mut script = Script::new(host());
+    let out = opening(&mut script, OpenChat::new("claude", "/work"));
+    let request = request_of(&the_directive(&out, "ReadSkills"));
+    // Sent while they're read: it waits, as any message does.
+    let (_, out) = script.send(CHAT, "/review");
+    assert!(told(&out).is_empty(), "{out:#?}");
+    let out = script.skills_read(request, Ok(catalogue()));
+    let new = sent(&out, "session/new")["id"].as_u64().expect("an id");
+    let out = script.answers(
+        PROC,
+        new,
+        &json!({ "modes": default_modes(), "sessionId": SESSION }),
+    );
+    let load = the_directive(&out, "LoadSkill");
+    assert_eq!(load["name"], "review");
+    let out = script.skill_loaded(
+        request_of(&load),
+        SkillLoad::Loaded {
+            text: REVIEW.to_owned(),
+        },
+    );
+    assert_eq!(
+        sent(&out, "session/prompt")["params"]["prompt"][0]["text"],
+        format!("The user ran the review skill: /review\n\n{REVIEW}")
+    );
+    assert_eq!(
+        script.chat(CHAT)["turns"][0]["starter"],
+        user_starter("/review", Some("review"))
+    );
 }
 
 #[test]

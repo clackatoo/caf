@@ -15,17 +15,23 @@
 //! the chat waits for now is late, and ignored.
 //!
 //! A message that begins with `/name`, for a skill of the chat's the user
-//! may use, runs it: it's marked with the skill as it's sent
-//! ([`UserMessage::skill`]), and as it's about to go to the agent, the
-//! tools driver loads the skill ([`ToolDirective::LoadSkill`]), and the
-//! agent is sent what the user typed with the skill's text. If the load
-//! fails, or takes longer than `skills_read`, the turn fails
+//! may use, runs it. That's decided as it's about to go to the agent, with
+//! the skills read for the session it goes to, so one sent while they're
+//! read, as a restored chat's first message is, runs its skill too. The
+//! tools driver loads the skill ([`ToolDirective::LoadSkill`]); the
+//! message, recorded as typed, is marked with it
+//! ([`Change::TurnSkill`], [`UserMessage::skill`]); and the agent is sent
+//! what the user typed with the skill's text. If the load fails, or takes
+//! longer than `skills_read`, the turn fails
 //! ([`FailureReason::SkillUnavailable`]), and nothing is sent.
 
 use super::clean::agent_text;
 use super::state::{Loading, Open, SkillLoading, SkillsRead};
 use super::{Core, report};
-use crate::chat::{AppData, AppItem, Failure, FailureReason, Note, Part, TurnLife, UserMessage};
+use crate::change::Change;
+use crate::chat::{
+    AppData, AppItem, Failure, FailureReason, Note, Part, Starter, TurnLife, UserMessage,
+};
 use crate::directive::{Directive, Level, ToolDirective};
 use crate::event::SkillEvent;
 use crate::ids::{ChatId, SkillRequest, TurnId};
@@ -247,7 +253,8 @@ impl<A: AppItem, D: AppData> Core<A, D> {
     }
 
     /// The skill `message` runs, by name, if it begins with `/name` for
-    /// one of `chat`'s skills, as last read, that the user may use. One
+    /// one of `chat`'s skills, as read for its session, that the user may
+    /// use. One
     /// that can't be used is still run, and the tools driver says why it
     /// can't.
     pub(super) fn skill_run_by(&self, chat: ChatId, message: &UserMessage) -> Option<String> {
@@ -291,6 +298,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         let run = self.runs.get_mut(&chat)?;
         run.skills.load = Some(SkillLoading {
             turn,
+            skill: skill.to_owned(),
             state: Loading::Asked { request, by },
         });
         out.push(Directive::Tool(ToolDirective::LoadSkill {
@@ -313,14 +321,15 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         load: SkillLoad,
         out: &mut Vec<Directive<A, D>>,
     ) {
-        let turn = self.runs.get(&chat).and_then(|run| match &run.skills.load {
+        let asked = self.runs.get(&chat).and_then(|run| match &run.skills.load {
             Some(SkillLoading {
                 turn,
+                skill,
                 state: Loading::Asked { request: asked, .. },
-            }) if *asked == request => Some(*turn),
+            }) if *asked == request => Some((*turn, skill.clone())),
             _ => None,
         });
-        let Some(turn) = turn.filter(|&turn| self.is_waiting(chat, turn)) else {
+        let Some((turn, skill)) = asked.filter(|&(turn, _)| self.is_waiting(chat, turn)) else {
             return report(
                 out,
                 Level::Debug,
@@ -332,9 +341,19 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         };
         let why = match load {
             SkillLoad::Loaded { text } => {
+                // The message is marked with it, once, before it goes.
+                let marked = match self.turn(chat, turn).map(|each| &each.starter) {
+                    Some(Starter::User(message)) => message.skill.is_some(),
+                    _ => true,
+                };
+                if !marked {
+                    let skill = skill.clone();
+                    self.record(chat, Change::TurnSkill { turn, skill });
+                }
                 if let Some(run) = self.runs.get_mut(&chat) {
                     run.skills.load = Some(SkillLoading {
                         turn,
+                        skill,
                         state: Loading::Loaded(text),
                     });
                 }
@@ -348,7 +367,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             // the user may use it, as it was run.
             _ => SkillProblem::Missing,
         };
-        self.skill_failed(now, chat, turn, why, out);
+        self.skill_failed(now, chat, (turn, skill), why, out);
     }
 
     /// The skill for `chat`'s next turn wasn't loaded in time: the turn
@@ -359,9 +378,9 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         chat: ChatId,
         out: &mut Vec<Directive<A, D>>,
     ) {
-        let Some(turn) = (self.runs.get(&chat))
+        let Some((turn, skill)) = (self.runs.get(&chat))
             .and_then(|run| run.skills.load.as_ref())
-            .map(|load| load.turn)
+            .map(|load| (load.turn, load.skill.clone()))
         else {
             return;
         };
@@ -373,24 +392,20 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         }
         let wait = self.host.timers.skills_read;
         let why = format!("loading it took longer than {}", seconds(wait));
-        self.skill_failed(now, chat, turn, SkillProblem::Unreadable(why), out);
+        self.skill_failed(now, chat, (turn, skill), SkillProblem::Unreadable(why), out);
     }
 
-    /// `chat`'s turn `turn`, which runs a skill, fails, as the skill
-    /// couldn't be loaded, for `why`: nothing is sent, and the next turn
-    /// waiting goes.
+    /// `chat`'s turn `turn`, which runs the skill `skill`, fails, as the
+    /// skill couldn't be loaded, for `why`: nothing is sent, and the next
+    /// turn waiting goes.
     fn skill_failed(
         &mut self,
         now: Now,
         chat: ChatId,
-        turn: TurnId,
+        (turn, skill): (TurnId, String),
         why: SkillProblem,
         out: &mut Vec<Directive<A, D>>,
     ) {
-        let skill = match self.turn(chat, turn).map(|each| &each.starter) {
-            Some(crate::chat::Starter::User(message)) => message.skill.clone().unwrap_or_default(),
-            _ => String::new(),
-        };
         if let Some(run) = self.runs.get_mut(&chat) {
             run.skills.load = None;
         }

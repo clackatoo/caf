@@ -1029,6 +1029,7 @@ pub(crate) fn every_type(s: &mut Samples) {
     s.both(&change);
     s.both(&Mismatch::NotText(ItemId(3)));
     s.both(&Mismatch::NoOutput(ItemId(3)));
+    s.both(&Mismatch::NotMessage(TurnId(2)));
     // question
     s.both(&question());
     s.both(&QuestionKind::SlowToOpen(SlowToOpen {
@@ -1252,6 +1253,10 @@ pub(crate) fn every_type(s: &mut Samples) {
         usage: Box::new(turn_usage()),
     });
     s.both(&Change::<crate::chat::NoAppItems>::Spend(Box::new(spend())));
+    s.both(&Change::<crate::chat::NoAppItems>::TurnSkill {
+        turn: TurnId(2),
+        skill: "review".into(),
+    });
     s.both(&FromViewer::Usage {
         request: RequestNo(3),
         query: usage_query(),

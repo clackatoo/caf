@@ -611,6 +611,10 @@ fn changes() -> Vec<Change> {
             .map(ending),
     );
     changes.extend([
+        Change::TurnSkill {
+            turn: TurnId(19),
+            skill: "review".into(),
+        },
         Change::TurnModel {
             turn: TurnId(19),
             model: ModelUsed {

@@ -446,7 +446,7 @@ fn records(version: u32) -> Vec<Vec<Entry<Pin, Notes>>> {
         records[1]
             .as_array_mut()
             .expect("a batch")
-            .push(change(skill_ran()));
+            .extend(skill_ran().into_iter().map(change));
     }
     from(records)
 }
@@ -474,16 +474,20 @@ fn skill_used() -> Vec<Value> {
     ]
 }
 
-/// And a message that ran a skill with `/review`, which failed as the
-/// skill had gone.
-fn skill_ran() -> Value {
-    let mut message = said("/review src/lib.rs");
-    message["skill"] = json!("review");
-    json!({ "type": "TurnAdded", "value": turn(11, json!({ "type": "User", "value": message }), json!({ "type": "Failed", "value": {
-        "reason": { "type": "SkillUnavailable", "value": { "skill": "review", "why": { "type": "Missing" } } },
-        "agent_said": null,
-        "remedy": { "type": "SendAgain" },
-    }}), vec![]) })
+/// And a message that ran a skill with `/review`, kept as typed and
+/// marked as it loaded; and one with `/deploy`, which failed as the
+/// skill had gone, and so ran nothing.
+fn skill_ran() -> Vec<Value> {
+    let user = |text: &str| json!({ "type": "User", "value": said(text) });
+    vec![
+        json!({ "type": "TurnAdded", "value": turn(11, user("/review src/lib.rs"), json!({ "type": "Waiting" }), vec![]) }),
+        json!({ "type": "TurnSkill", "value": { "turn": 11, "skill": "review" } }),
+        json!({ "type": "TurnAdded", "value": turn(15, user("/deploy"), json!({ "type": "Failed", "value": {
+            "reason": { "type": "SkillUnavailable", "value": { "skill": "deploy", "why": { "type": "Missing" } } },
+            "agent_said": null,
+            "remedy": null,
+        }}), vec![]) }),
+    ]
 }
 
 /// What version 9 added: the note that a chat's tools changed since its
