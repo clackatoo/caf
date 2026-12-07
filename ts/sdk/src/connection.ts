@@ -218,6 +218,8 @@ export class Connection {
   readonly #agentListeners = new Set<(agents: readonly DeepReadonly<AgentStatus>[]) => void>();
   /** Each chat's skills, as CAF last said. */
   readonly #skills = new Map<ChatId, readonly DeepReadonly<SkillInfo>[]>();
+  /** The chats whose skills CAF has said since the last list of chats: they may not be listed yet. */
+  readonly #skillsSince = new Set<ChatId>();
   readonly #skillListeners = new Set<(chat: ChatId, skills: readonly DeepReadonly<SkillInfo>[]) => void>();
   readonly #closeListeners = new Set<() => void>();
   #closed = false;
@@ -678,10 +680,14 @@ export class Connection {
     switch (message.type) {
       case "Chats": {
         if (!isArrayOf(value, isSummary)) return this.#end();
-        // A chat that has left the list has no skills any more. One not
-        // in it yet keeps them: they may be said before it's listed.
+        // A chat not in the list has no skills any more, even one let go
+        // before it was ever listed. One whose skills were said since the
+        // last list keeps them until the next: it may not be listed yet.
         const listed = new Set(value.map((chat) => chat.id));
-        for (const chat of this.#chats) if (!listed.has(chat.id)) this.#skills.delete(chat.id);
+        for (const chat of [...this.#skills.keys()]) {
+          if (!listed.has(chat) && !this.#skillsSince.has(chat)) this.#skills.delete(chat);
+        }
+        this.#skillsSince.clear();
         this.#chats = value;
         for (const listener of [...this.#chatListeners]) call(listener, value);
         return;
@@ -748,6 +754,7 @@ export class Connection {
         if (!isRecord(value) || !isString(value.chat) || !isArrayOf(value.skills, isSkillInfo)) return this.#end();
         const { chat, skills } = value;
         this.#skills.set(chat, skills);
+        this.#skillsSince.add(chat);
         for (const listener of [...this.#skillListeners]) call((skills) => listener(chat, skills), skills);
         return;
       }

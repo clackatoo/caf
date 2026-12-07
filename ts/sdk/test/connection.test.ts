@@ -402,6 +402,18 @@ describe("a chat's skills", () => {
     expect(caf.skills(other)).toBeUndefined();
   });
 
+  test("are forgotten for a chat let go before it was ever listed, once a list after them doesn't have it", async () => {
+    const { caf, link } = await connected();
+    const summary = (id: string) => ({ id, agent: "claude", cwd: "/a", label: null, shelf: null, archived: null });
+    link.deliver(skills(other, [skill("review")]));
+    // Said since the last list, so it may simply not be listed yet.
+    link.deliver({ type: "Chats", value: [summary(CHAT)] });
+    expect(caf.skills(other)).toStrictEqual([skill("review")]);
+    // A second list without it: it's gone.
+    link.deliver({ type: "Chats", value: [summary(CHAT)] });
+    expect(caf.skills(other)).toBeUndefined();
+  });
+
   test("sources and problems of a later version come through as they are", async () => {
     const { caf, link } = await connected();
     const later = [
