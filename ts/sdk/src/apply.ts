@@ -10,6 +10,7 @@ type RItem = DeepReadonly<Item>;
 export type Mismatch =
   | { type: "NoTurn"; value: TurnId }
   | { type: "NoItem"; value: ItemId }
+  | { type: "NotMessage"; value: TurnId }
   | { type: "NotText"; value: ItemId }
   | { type: "NotTool"; value: ItemId }
   | { type: "NoQuestion"; value: QuestionId }
@@ -52,6 +53,17 @@ export function apply(chat: RChat, change: Change): { chat: RChat } | { mismatch
     case "TurnModel": {
       const { turn, model } = change.value;
       return withTurn(chat, turn, (each) => ({ ...each, model }));
+    }
+    case "TurnSkill": {
+      // Only the user's own message runs a skill: one another chat sent
+      // doesn't.
+      const { turn, skill } = change.value;
+      const at = turnAt(chat, turn);
+      const each = chat.turns[at];
+      if (each === undefined) return { mismatch: { type: "NoTurn", value: turn } };
+      if (each.starter.type !== "User") return { mismatch: { type: "NotMessage", value: turn } };
+      const starter = { ...each.starter, value: { ...each.starter.value, skill } };
+      return { chat: { ...chat, turns: replaced(chat.turns, at, { ...each, starter }) } };
     }
     case "ItemAdded": {
       const { turn, item } = change.value;

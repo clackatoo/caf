@@ -168,7 +168,8 @@ answer shows what it made of them. A `/word` CAF didn't run, as it's no
 skill of the chat's, is drawn as plain text, as it was sent.
 
 If the skill couldn't be loaded as the message went, as it was deleted or
-can no longer be used, CAF sent nothing, and the turn fails, saying which
+can no longer be used, CAF sent nothing, the message isn't marked, and the
+turn fails, saying which
 skill and why (`FailureReason::SkillUnavailable`, see
 [Failing](#failing)). Such a turn never reached the agent, so its line has
 no model and no time taken.
@@ -469,12 +470,13 @@ What CAF says for each reason, with the agent's name in place of *Claude*:
 | `DidNotStop` | Claude didn't stop when asked, so CAF ended the turn and reconnected to Claude. |
 | `BadAnswer` | Claude's answer made no sense. |
 | `SettingNotApplied` | A setting chosen for this chat, such as a model, couldn't be applied, so CAF didn't send the message. The app's default, or else Claude's own, applies now: sending it again uses that. |
-| `SkillUnavailable` | The release skill couldn't be loaded, so CAF didn't send the message: it wasn't found. With the skill's name, and why, as below. |
+| `SkillUnavailable` | The release skill couldn't be loaded, so CAF didn't send the message: it can't be found. With the skill's name, and why, as below. |
 | `Other` | Claude reported an error. |
 
 Why a skill can't be used (its `SkillProblem`), after *can't be used:* or
 *couldn't be loaded, so CAF didn't send the message:*, and wherever an app
-lists the skills that can't be used:
+lists the skills that can't be used. They're the words CAF tells the model
+(`SkillProblem::words`), so the user and the agent read the same:
 
 | `SkillProblem` | The words |
 | --- | --- |
@@ -482,13 +484,13 @@ lists the skills that can't be used:
 | `NameMismatch` | its name isn't its folder's, `reviews`. |
 | `NoDescription` | it has no description. |
 | `DescriptionTooLong` | its description is longer than 1024 characters. |
-| `TooBig` | it's too big. |
-| `Unsupported` | it asks for `allowed-tools`, which CAF doesn't do. |
-| `ShellLines` | it runs shell commands as it's loaded, which CAF doesn't. |
-| `NumberedArguments` | it takes its arguments by number, which CAF doesn't. |
+| `TooBig` | it's too big: a SKILL.md may be at most 64 KiB, and a skill built into the app 16 MiB. |
+| `Unsupported` | it uses `allowed-tools`, which CAF doesn't support. |
+| `ShellLines` | it runs shell commands as it's loaded, which CAF doesn't support. |
+| `NumberedArguments` | it takes its arguments by number ($0, $ARGUMENTS[1]), which CAF doesn't support. |
 | `BadFrontmatter` | its frontmatter can't be read: and why, as CAF says. |
-| `Unreadable` | its SKILL.md couldn't be read: and why, as the system says. |
-| `Missing` | it wasn't found. |
+| `Unreadable` | its SKILL.md can't be read: and why, as the system says. |
+| `Missing` | it can't be found. |
 
 A reason the app doesn't know yet (a later CAF may add one) is shown as
 *It failed, for a reason this app doesn't know.* Apart from Send again
@@ -692,7 +694,7 @@ Everything else is calm.
 | A tool's line | `ToolCall.title`, as given; its `kind` (`ToolKind`) for the icon and the chip; its `status` (`ToolStatus::Pending`, `Asking`, `Running`, `Done`, `Failed`, `Refused` or `Cancelled`); and its `Item.window`. It's *Stopping…* while `status` is `Running` and `stopped_by` is set. |
 | Background | `ToolCall.job`, the job's number (`JobId`), set once the call went on after the agent was answered (`ToolEvent::Detached`). It's *Background* while `status` is `Running`. A TaskStop's `action` is `Action::Stop`, with the `job`. |
 | A Skill | A call whose `action` is `Action::UseSkill`, with the `skill` the model named; its `origin` is `Origin::Caf` with `CafTool::Skill`, and its `kind` is `Read`. |
-| A message that ran a skill | `UserMessage.skill`, the skill's name, set by CAF alone; the message's text is as the user typed it. |
+| A message that ran a skill | `UserMessage.skill`, the skill's name, set by CAF alone, by `Change::TurnSkill` once the skill has loaded, just before the message goes to the agent; the message's text is as the user typed it. |
 | Who decided | `ToolCall.decision`: `Decision::Allowed` or `Refused`, each with its `DecidedBy` (`User`, or `Policy` with its `reason`). |
 | A tool, opened | `ToolCall.result`, a list of `Piece`s: `Text` (its `cut`, a `Cut`), `Diff`, `Output`, `Image`, `Link` and `Unknown` (its `cut`: if CAF kept only the start of its data, `raw` is the start of its JSON, as a string). Then `ToolCall.locations` (and `locations_cut`), and `ToolCall.input` (and `input_cut`). |
 | An edit's diff and counts | A `Piece::Diff`: its `path`, `new_file`, `added`, `removed`, its `hunks`, each a list of `DiffLine`s (`change`, `old`, `new`, `text`), and `more`, the hunks not kept. |

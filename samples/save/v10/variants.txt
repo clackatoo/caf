@@ -144,6 +144,8 @@ change<TurnLife>.value.life<Failed>.value.reason<SignInNeeded> {type}
 change<TurnLife>.value.life<Failed>.value.reason<SkillUnavailable> {type, value}
 change<TurnLife>.value.life<Failed>.value.reason<SkillUnavailable>.value {skill, why}
 change<TurnLife>.value.life<Failed>.value.reason<SkillUnavailable>.value.why<Missing> {type}
+change<TurnLife>.value.life<Failed>.value.reason<SkillUnavailable>.value.why<TooSlow> {type, value}
+change<TurnLife>.value.life<Failed>.value.reason<SkillUnavailable>.value.why<TooSlow>.value {ms}
 change<TurnLife>.value.life<Failed>.value.reason<TooLong> {type}
 change<TurnLife>.value.life<Failed>.value.reason<TooManySteps> {type}
 change<TurnLife>.value.life<Failed>.value.reason<UsageLimit> {type}

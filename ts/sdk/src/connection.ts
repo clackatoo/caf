@@ -398,9 +398,10 @@ export class Connection {
   /**
    * A chat's skills, as CAF last said, those that can't be used included,
    * in the order the model is told of them: what a composer offers as
-   * `/name`. CAF says them each time the chat's agent session opens, so
-   * they're undefined until it first has, and again once the chat has left
-   * the list of chats. Read-only.
+   * `/name`. CAF says them as the link opens, for each chat whose skills
+   * have been read, and each time a chat's agent session opens: so they're
+   * undefined until its session first has, and again once the chat has
+   * left the list of chats. Read-only.
    */
   skills(chat: ChatId): readonly DeepReadonly<SkillInfo>[] | undefined {
     return this.#skills.get(chat);

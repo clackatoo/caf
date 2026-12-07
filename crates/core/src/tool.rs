@@ -466,9 +466,11 @@ impl Tools {
     /// CAF's own tools as a chat given these, and the app's if `app`, is
     /// served them: each once, in order, with TaskStop just after Bash if
     /// Bash is given and it isn't, or else last if the chat has the app's
-    /// tools.
+    /// tools. Never Skill, which CAF adds once it's read the chat's skills.
     pub(crate) fn served(tools: impl IntoIterator<Item = CafTool>, app: bool) -> Vec<CafTool> {
         let mut caf = Self::caf(tools).caf;
+        // Skill is CAF's to serve, to a chat with skills, never the app's.
+        caf.retain(|&tool| tool != CafTool::Skill);
         if !caf.contains(&CafTool::TaskStop) {
             match caf.iter().position(|&tool| tool == CafTool::Bash) {
                 Some(at) => caf.insert(at + 1, CafTool::TaskStop),

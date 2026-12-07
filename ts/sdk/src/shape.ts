@@ -209,6 +209,8 @@ export function isChange(value: unknown): boolean {
       return isNumber(fields.turn) && isTagged(fields.life) && isTagged(fields.end);
     case "TurnModel":
       return isNumber(fields.turn) && isRecord(fields.model);
+    case "TurnSkill":
+      return isNumber(fields.turn) && isString(fields.skill);
     case "ItemAdded":
       return isNumber(fields.turn) && isItem(fields.item);
     case "Appended":

@@ -47,7 +47,7 @@ config.skills = Skills::new()
 
 | Source | What it is |
 | --- | --- |
-| `embedded` | A skill built into your program: its `SKILL.md` and any files beside it, by their paths in its folder. CAF writes them, read-only, to a folder of its own beside its tools folder (`ToolsConfig::folder`) each time it starts, replacing what was there, so the agent can read the files its `SKILL.md` points to. At most 16 MiB a skill. |
+| `embedded` | A skill built into your program: its `SKILL.md` and any files beside it, by their paths in its folder. CAF writes them, read-only, to a folder of its own in its tools folder (`ToolsConfig::folder`) each time it starts, replacing what was there, so the agent can read the files its `SKILL.md` points to. At most 16 MiB a skill. |
 | `folder` | A folder of skills on disk: each folder in it holding a `SKILL.md` is one. Read again for each chat, so a skill added there is seen by the next chat to open. A folder that isn't there has no skills. |
 | `personal` | The user's own, in `~/.agents/skills`, where other agents read them. |
 | `project` | The chat's project's, in `.agents/skills`, for a chat that [trusts its project](#trusting-a-project) only. |
@@ -172,7 +172,7 @@ it. The model is never told of it, and using it is refused.
 | `NumberedArguments` | It takes its arguments by number, `$0`, `$1` or `$ARGUMENTS[1]`: CAF gives them whole. |
 | `BadFrontmatter(why)` | Its frontmatter isn't YAML CAF can read. |
 | `Unreadable(why)` | Its `SKILL.md` couldn't be read. |
-| `Missing` | It's named by `SkillChoice::Only`, and is in no source. |
+| `Missing` | It's named by `SkillChoice::Only`, and is in no source: its source is `SkillSource::Nowhere`. |
 
 **Limits.** A chat has at most 256 skills, 128 of them from its project,
 and CAF looks in at most 2,048 folders finding them, in order of their
@@ -201,7 +201,7 @@ can't. Never its instructions, nor its files.
 | To know a chat's skills | Use |
 | --- | --- |
 | In your program | `ChatHandle::skills`, as they were last read, or `Core::skills` on another runtime |
-| In a viewer | `ToViewer::Skills`, sent to every viewer each time a chat's are read; the TypeScript SDK keeps them, as `Connection.skills(chat)` and `onSkills` |
+| In a viewer | `ToViewer::Skills`, sent to every viewer as it connects, for each chat whose skills have been read, and each time a chat's are read; the TypeScript SDK keeps them, as `Connection.skills(chat)` and `onSkills` |
 | Before any chat, for a settings screen | `Caf::read_skills(folder, trust_project)`: what a chat in that folder would have |
 
 ## What the model sees
@@ -262,10 +262,13 @@ Cut release 2.4.0.
 ...
 ```
 
-The message is kept as the user typed it, and marked with the skill it
-ran: `UserMessage::skill`. Only CAF sets it: one your program or a viewer
-sets is cleared. It's saved with the chat, so a transcript marks the
-message the same after a restore.
+CAF decides whether a message runs a skill just before it goes to the
+agent, once the session's skills have been read, so a restored chat's
+first message can run one too. The message is kept as the user typed it,
+and marked with the skill it ran once the skill has loaded
+(`Change::TurnSkill`, setting `UserMessage::skill`). Only CAF sets it: one
+your program or a viewer sets is cleared. It's saved with the chat, so a
+transcript marks the message the same after a restore.
 
 A `/word` that isn't one of the chat's skills, or is one only the model
 may use, is sent as it is, as plain text: the user may mean a path.
