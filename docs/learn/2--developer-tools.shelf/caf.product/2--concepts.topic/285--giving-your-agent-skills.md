@@ -169,10 +169,17 @@ it. The model is never told of it, and using it is refused.
 | `TooBig` | Its `SKILL.md` is bigger than 64 KiB, or, embedded, its files come to more than 16 MiB. |
 | `Unsupported(field)` | It asks for something CAF doesn't do, by one of these fields: `allowed-tools`, `disallowed-tools`, `model`, `effort`, `context`, `agent`, `hooks`, `background`, `shell` or `paths`. |
 | `ShellLines` | It runs shell commands as it's loaded: a line `` !`command` ``, or a block fenced with ```` ```! ````. |
-| `NumberedArguments` | It takes its arguments by number, `$ARGUMENTS[1]`: CAF gives them whole. A bare `$1` isn't one: it's left as it is, as text. |
+| `NumberedArguments` | It takes its arguments by number, `$ARGUMENTS[1]`: CAF gives them whole. A bare `$1` isn't one: CAF never puts anything in its place, so it's left as text, such as a price. |
 | `BadFrontmatter(why)` | Its frontmatter isn't YAML CAF can read. |
 | `Unreadable(why)` | Its `SKILL.md` couldn't be read. |
 | `Missing` | It's named by `SkillChoice::Only`, and is in no source: its source is `SkillSource::Nowhere`. |
+
+**Examples aren't instructions.** A shell line or an argument taken by
+number inside a block of code, fenced with ```` ``` ```` or `~~~`, or
+indented four spaces, is only an example the skill shows, and doesn't
+make it unusable. A block fenced with ```` ```! ```` is the exception: it
+runs its lines, so it does. Blocks are found as CommonMark finds them at
+the top of the file; in a block quote, nothing is code.
 
 **Limits.** A chat has at most 256 skills, 128 of them from its project,
 and CAF looks in at most 2,048 folders finding them, in order of their
