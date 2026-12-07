@@ -109,8 +109,9 @@ For a chat that trusts its project, CAF looks in `.agents/skills` in the
 chat's folder, then in each folder above it, nearest first, up to the root
 of the git repository it's in, or in the chat's folder alone if it's in
 none. So a skill in a package's folder comes before one of the same name
-at the repository's root. It follows no symbolic links, and reads at most
-128 skills from a project.
+at the repository's root. It reads a project's skills warily: it follows
+no symbolic links, reads only folders and files that are the user's own,
+and reads at most 128 skills from a project.
 
 ## Writing a skill
 
@@ -175,7 +176,9 @@ it. The model is never told of it, and using it is refused.
 
 **Limits.** A chat has at most 256 skills, 128 of them from its project,
 and CAF looks in at most 2,048 folders finding them, in order of their
-names: past either, the rest are left out.
+names, so what's left out doesn't depend on the order the disk lists them
+in: past either, the rest are left out. Folders whose names start with a
+dot are passed over.
 
 ## When they're read
 
@@ -224,7 +227,7 @@ asking anyone, as it only reads, and its hints say so: read-only, of kind
 `Read`. The model is given:
 
 ```text
-Base directory for this skill: /run/user/1000/caf/skills/48213/house-style
+Base directory for this skill: /opt/eyespy/skills/release
 
 <the skill's instructions, with $ARGUMENTS and its folder put in>
 ```
@@ -234,10 +237,11 @@ A call that can't be done is answered, as Claude Code answers:
 
 | What happened (`SkillLoad`) | The model is told |
 | --- | --- |
-| `Unknown` | *Unknown skill: x. Did you mean y?*, naming the chat's skill most like it, if one is. |
+| `Unknown` | *Unknown skill: x. Did you mean y?*, naming the chat's skill most like it, or *Unknown skill: x* if none is. |
 | `Unusable` | *The x skill can't be used:* and why. |
 | `UserOnly` | *Only the user can use x, by typing /x.* |
 | `Gone` | *The x skill is no longer available.*: it was deleted since it was listed. |
+| `Failed` | *The x skill couldn't be read:* and why. |
 
 In the transcript, the call is titled *Use skill x*, and its action is
 `Action::UseSkill`, with the name the model gave.
