@@ -8,6 +8,10 @@ import type { SkillRequest } from "./SkillRequest.ts";
  */
 export type SkillEvent = { "type": "Read", "value": { 
 /**
+ * The read it answers.
+ */
+request: SkillRequest, 
+/**
  * The skills, or why they couldn't be read.
  */
 skills: { Ok : Array<SkillInfo> } | { Err : string }, } } | { "type": "Loaded", "value": { 

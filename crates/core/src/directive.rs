@@ -336,9 +336,15 @@ pub enum ToolDirective {
     /// off the driver's main loop, so a slow disk holds up no other chat.
     /// From then on, the chat's skills are what was read: the driver
     /// loads each from where it was found, and uses no other.
+    ///
+    /// The answer quotes `request`, so one that comes late, for a read
+    /// the core has given up on or asked again since, as the session
+    /// opened without it or opened again, is told apart and ignored.
     ReadSkills {
         /// The chat.
         chat: ChatId,
+        /// This read, which the answer quotes.
+        request: SkillRequest,
         /// Its folder: where its project's skills are looked for.
         cwd: PathBuf,
         /// Which skills it may use.

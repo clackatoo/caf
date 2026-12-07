@@ -129,6 +129,10 @@ chat: ChatId, } } | { "type": "ReadSkills", "value": {
  */
 chat: ChatId, 
 /**
+ * This read, which the answer quotes.
+ */
+request: SkillRequest, 
+/**
  * Its folder: where its project's skills are looked for.
  */
 cwd: string, 

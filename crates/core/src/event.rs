@@ -201,9 +201,12 @@ pub enum SkillEvent {
     /// ([`ToolDirective::ReadSkills`](crate::directive::ToolDirective::ReadSkills)):
     /// what was found, in the order the model's to be told of them, those
     /// that can't be used included; or why none could be read, in CAF's
-    /// own words. A read the core no longer waits for, as its session
-    /// opened without it, is ignored.
+    /// own words. One whose `request` isn't the read the core waits for
+    /// now, as the session opened without it, or the chat asked again
+    /// since, is late, and ignored.
     Read {
+        /// The read it answers.
+        request: SkillRequest,
         /// The skills, or why they couldn't be read.
         skills: Result<Vec<SkillInfo>, String>,
     },

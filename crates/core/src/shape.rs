@@ -725,12 +725,14 @@ fn skills(s: &mut Samples) {
     s.both(&SkillLoad::Unusable(SkillProblem::ShellLines));
     s.both(&SkillLoad::Failed("Permission denied (os error 13)".into()));
     s.both(&SkillEvent::Read {
+        request: SkillRequest(2),
         skills: Err("reading them took longer than 3 s".into()),
     });
     s.written(
         &Event::<crate::chat::NoAppItems>::Skills {
             chat,
             event: SkillEvent::Read {
+                request: SkillRequest(2),
                 skills: Ok(vec![review.clone(), broken.clone()]),
             },
         },
@@ -749,6 +751,7 @@ fn skills(s: &mut Samples) {
     s.written(
         &ToolDirective::ReadSkills {
             chat,
+            request: SkillRequest(2),
             cwd: "/work".into(),
             choice: SkillChoice::All,
             trust_project: true,

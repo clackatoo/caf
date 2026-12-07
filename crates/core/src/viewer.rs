@@ -455,6 +455,11 @@ pub struct RequestNo(pub u64);
 /// What a viewer asks for when it asks to open a chat. The host turns it
 /// into an [`OpenChat`](crate::OpenChat), adding anything else, such as
 /// MCP servers, or refuses.
+///
+/// It has no [`trust_project`](crate::OpenChat::trust_project), on
+/// purpose: whether a chat trusts its folder's project, and so reads the
+/// skills anyone who could write to it left there, is the host's to say,
+/// never a viewer's.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
