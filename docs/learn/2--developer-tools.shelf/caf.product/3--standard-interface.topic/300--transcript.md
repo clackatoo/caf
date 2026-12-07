@@ -491,6 +491,7 @@ lists the skills that can't be used. They're the words CAF tells the model
 | `BadFrontmatter` | its frontmatter can't be read: and why, as CAF says. |
 | `Unreadable` | its SKILL.md can't be read: and why, as the system says. |
 | `Missing` | it can't be found. |
+| `TooSlow` | it took longer than 3 s to load. With how long CAF waited (`ms`), in seconds. |
 
 A reason the app doesn't know yet (a later CAF may add one) is shown as
 *It failed, for a reason this app doesn't know.* Apart from Send again

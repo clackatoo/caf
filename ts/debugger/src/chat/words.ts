@@ -196,6 +196,8 @@ export function skillProblemText(problem: DeepReadonly<SkillProblem>): string {
       return `its SKILL.md can't be read: ${problem.value}.`
     case 'Missing':
       return "it can't be found."
+    case 'TooSlow':
+      return `it took longer than ${problem.value.ms / 1000} s to load.`
     default:
       return `a reason this viewer doesn't know (${tagOf(problem)}).`
   }

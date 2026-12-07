@@ -229,6 +229,8 @@ describe('why a skill can\'t be used', () => {
       [{ type: 'BadFrontmatter', value: 'mapping values are not allowed here' }, "its frontmatter can't be read: mapping values are not allowed here."],
       [{ type: 'Unreadable', value: 'Permission denied (os error 13)' }, "its SKILL.md can't be read: Permission denied (os error 13)."],
       [{ type: 'Missing' }, "it can't be found."],
+      [{ type: 'TooSlow', value: { ms: 3000 } }, 'it took longer than 3 s to load.'],
+      [{ type: 'TooSlow', value: { ms: 1500 } }, 'it took longer than 1.5 s to load.'],
     ]
     for (const [problem, words] of said) expect(skillProblemText(problem)).toBe(words)
   })

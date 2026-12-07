@@ -173,6 +173,7 @@ it. The model is never told of it, and using it is refused.
 | `BadFrontmatter(why)` | Its frontmatter isn't YAML CAF can read. |
 | `Unreadable(why)` | Its `SKILL.md` couldn't be read. |
 | `Missing` | It's named by `SkillChoice::Only`, and is in no source: its source is `SkillSource::Nowhere`. |
+| `TooSlow { ms }` | Loading it for the user's `/name` took longer than CAF waits (`Timers::skills_read`, 3 seconds). Only a failed turn says this: it may load next time. |
 
 **Examples aren't instructions.** A shell line or an argument taken by
 number inside a block of code, fenced with ```` ``` ```` or `~~~`, or
@@ -280,8 +281,8 @@ transcript marks the message the same after a restore.
 A `/word` that isn't one of the chat's skills, or is one only the model
 may use, is sent as it is, as plain text: the user may mean a path.
 
-If the skill can't be loaded, as it was deleted, or became one that can't
-be used, nothing is sent: the turn fails with
+If the skill can't be loaded, as it was deleted, became one that can't be
+used, or took longer than 3 seconds to load, nothing is sent: the turn fails with
 `FailureReason::SkillUnavailable`, naming the skill and why, and the user
 can send the message again once it's fixed.
 
