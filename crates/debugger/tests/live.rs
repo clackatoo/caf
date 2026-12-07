@@ -452,8 +452,24 @@ async fn live_with_the_fake_agent_the_steps_arrive_and_never_diverge() {
     let mut viewer = viewer.socket;
 
     // The inspector saw every step, and the replay check never failed.
-    let end = running.book.end();
+    let mut end = running.book.end();
     seen.steps_to(&mut inspector, end).await;
+    let writes = |seen: &Seen| {
+        (seen.steps.iter())
+            .flat_map(|step| step["directives"].as_array().unwrap().clone())
+            .filter(|directive| directive["value"]["type"] == "Write")
+            .count()
+    };
+    // The book is kept on a thread of its own, so may not have every step
+    // the viewer has seen yet, and a chat is saved a moment after it
+    // changes, so its last save may come after its turns have ended: wait
+    // for both, a while at most.
+    let waited = Instant::now();
+    while writes(&seen) <= 3 && waited.elapsed() < Duration::from_secs(10) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        end = running.book.end();
+        seen.steps_to(&mut inspector, end).await;
+    }
     assert!(end > 10, "{end} steps");
     assert_eq!(
         seen.steps[0]["event"],
@@ -462,10 +478,7 @@ async fn live_with_the_fake_agent_the_steps_arrive_and_never_diverge() {
     );
     assert!(running.book.diverged().is_empty());
     assert!(!seen.diverged());
-    let writes = (seen.steps.iter())
-        .flat_map(|step| step["directives"].as_array().unwrap().clone())
-        .filter(|directive| directive["value"]["type"] == "Write")
-        .count();
+    let writes = writes(&seen);
     assert!(
         writes > 3,
         "the steps carry the directives: {writes} writes"

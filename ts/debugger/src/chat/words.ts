@@ -170,9 +170,16 @@ export function failureText(reason: DeepReadonly<FailureReason>): string {
 
 /**
  * Why a skill can't be used, as words to follow "can't be used: ", as a
- * sentence: caf-core's `SkillProblem::words`, which the model is told.
+ * sentence: caf-core's `SkillProblem::words`, which the model is told,
+ * without the backticks that would be Markdown's, as nothing here draws
+ * Markdown.
  */
 export function skillProblemText(problem: DeepReadonly<SkillProblem>): string {
+  return coreWords(problem).replaceAll('`', '')
+}
+
+/** caf-core's `SkillProblem::words`, as a sentence. */
+function coreWords(problem: DeepReadonly<SkillProblem>): string {
   switch (problem.type) {
     case 'BadName':
       return "its name isn't one: 1 to 64 lowercase letters, digits and hyphens, with no hyphen first, last or twice in a row."
@@ -189,13 +196,15 @@ export function skillProblemText(problem: DeepReadonly<SkillProblem>): string {
     case 'ShellLines':
       return "it runs shell commands as it's loaded, which CAF doesn't support."
     case 'NumberedArguments':
-      return "it takes its arguments by number ($0, $ARGUMENTS[1]), which CAF doesn't support."
+      return "it takes its arguments by number ($ARGUMENTS[N]), which CAF doesn't support."
     case 'BadFrontmatter':
       return `its frontmatter can't be read: ${problem.value}.`
     case 'Unreadable':
       return `its SKILL.md can't be read: ${problem.value}.`
     case 'Missing':
       return "it can't be found."
+    case 'TooSlow':
+      return `it took longer than ${problem.value.ms / 1000} s to load.`
     default:
       return `a reason this viewer doesn't know (${tagOf(problem)}).`
   }

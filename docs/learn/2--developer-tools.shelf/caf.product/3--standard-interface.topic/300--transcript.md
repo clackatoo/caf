@@ -16,8 +16,9 @@ the agent did, in order, above the composer. It's built from CAF's record
 of the chat, a list of turns, each a list of items (see
 [Chats, turns, and items](~caf/concepts/chats-turns-and-items)).
 
-[See the transcript live](~attachments/caf-si-transcript), every state, in
-dark and light.
+[See the transcript live](~attachments/caf-si-transcript), every state but
+[a message that ran a skill](#a-message-that-ran-a-skill) and the Skill
+call, in dark and light.
 
 ![A finished turn: the message, one summary line, and the answer](transcript-finished.webp "A finished turn: its message, one line of chips for the work, and the answer in full")
 
@@ -162,7 +163,9 @@ A message that starts with `/` and the name of one of the chat's
 it with the skill (`UserMessage.skill`). It's drawn as the user typed it,
 */release 2.4.0*, with its `/release` in the accent, in a monospace font,
 bold: what CAF acted on. Its tooltip says *Ran the release skill: the agent
-was sent its instructions with this message*. The skill's instructions are
+was sent its instructions with this message*, and screen readers, which
+read neither a tooltip nor a colour, hear *(ran the release skill)* after
+it. The skill's instructions are
 never shown in the message: the user didn't write them, and the agent's
 answer shows what it made of them. A `/word` CAF didn't run, as it's no
 skill of the chat's, is drawn as plain text, as it was sent.
@@ -487,10 +490,11 @@ lists the skills that can't be used. They're the words CAF tells the model
 | `TooBig` | it's too big: a SKILL.md may be at most 64 KiB, and a skill built into the app 16 MiB. |
 | `Unsupported` | it uses `allowed-tools`, which CAF doesn't support. |
 | `ShellLines` | it runs shell commands as it's loaded, which CAF doesn't support. |
-| `NumberedArguments` | it takes its arguments by number ($0, $ARGUMENTS[1]), which CAF doesn't support. |
+| `NumberedArguments` | it takes its arguments by number ($ARGUMENTS[N]), which CAF doesn't support. |
 | `BadFrontmatter` | its frontmatter can't be read: and why, as CAF says. |
 | `Unreadable` | its SKILL.md can't be read: and why, as the system says. |
 | `Missing` | it can't be found. |
+| `TooSlow` | it took longer than 3 s to load. With how long CAF waited (`ms`), in seconds. |
 
 A reason the app doesn't know yet (a later CAF may add one) is shown as
 *It failed, for a reason this app doesn't know.* Apart from Send again
