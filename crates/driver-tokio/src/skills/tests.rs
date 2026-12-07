@@ -226,6 +226,68 @@ async fn frontmatter_over_8_kib_isnt_read() {
 }
 
 #[tokio::test]
+async fn frontmatter_with_more_than_256_brackets_isnt_parsed_quoted_or_not() {
+    let nest = |depth: usize, open: &str, close: &str| {
+        format!("{}{}", open.repeat(depth), close.repeat(depth))
+    };
+    let front = |rest: &str| format!("---\nname: review\ndescription: x\n{rest}\n---\n");
+    // Each hides its nesting from the depth scan behind a quote YAML
+    // doesn't read as one.
+    for shape in [
+        front(&format!("z: [a-', {}]", nest(300, "[", "]"))),
+        front(&format!("z: [a-\", {}]", nest(300, "[", "]"))),
+        front(&format!("z: |\n  ' text\nm: {}", nest(300, "[", "]"))),
+        front(&format!("z: [a-', {}]", nest(300, "{", "}"))),
+        front(&format!("z: [a-', {}]", nest(150, "[{", "}]"))),
+    ] {
+        assert_eq!(
+            problem_of("review", &shape).await,
+            Some(SkillProblem::BadFrontmatter(
+                "its frontmatter has more than 256 brackets".to_owned()
+            )),
+            "{shape}"
+        );
+    }
+    // 256 of them, flat, are fine.
+    let flat = front(&format!("z: [{}]", vec!["[]"; 255].join(", ")));
+    assert_eq!(problem_of("review", &flat).await, None);
+}
+
+#[tokio::test]
+async fn frontmatter_nested_more_than_32_deep_isnt_parsed() {
+    let nested = |depth: usize| {
+        format!(
+            "---\nname: review\ndescription: x\nmetadata: {}{}\n---\n",
+            "[".repeat(depth),
+            "]".repeat(depth)
+        )
+    };
+    assert_eq!(problem_of("review", &nested(32)).await, None);
+    assert_eq!(
+        problem_of("review", &nested(33)).await,
+        Some(SkillProblem::BadFrontmatter(
+            "its frontmatter nests deeper than 32".to_owned()
+        ))
+    );
+    // In quotes, or a comment, a bracket is only text.
+    let quoted = format!(
+        "---\nname: review\ndescription: \"{0}\"\nnote: '{0}'\n# {0}\n---\n",
+        "[{".repeat(40)
+    );
+    assert_eq!(problem_of("review", &quoted).await, None);
+    // An apostrophe in a plain value opens no quote to hide them in.
+    let hidden = format!(
+        "---\nname: review\ndescription: it's x\nm: {}{}\n---\n",
+        "[".repeat(40),
+        "]".repeat(40)
+    );
+    assert!(matches!(
+        problem_of("review", &hidden).await,
+        Some(SkillProblem::BadFrontmatter(_))
+    ));
+}
+
+#[tokio::test]
 async fn plain_scalars_are_read_as_text() {
     let text = "---\nname: 123\ndescription: 2024\nargument-hint: 7\n---\n";
     let dir = Dir::new();
@@ -327,6 +389,30 @@ async fn shell_lines_make_a_skill_unusable_but_not_in_code_or_mid_word() {
         "````\nx\n````\n!`ls`\n",
         "``` x\n```\n!`ls`\n",
     ] {
+        let text = skill_md("review", "x", body);
+        assert_eq!(
+            problem_of("review", &text).await,
+            Some(SkillProblem::ShellLines),
+            "{body:?}"
+        );
+    }
+}
+
+/// Lists and block quotes aren't read as CommonMark reads them: only
+/// what's in them as it would be at the top level is code.
+#[tokio::test]
+async fn code_in_lists_and_quotes_is_found_as_it_would_be_at_the_top_level() {
+    // A fence in a list item, at most three in, is code; so is a line
+    // indented four or more after a blank line.
+    for body in [
+        "- Run:\n\n  ```\n  !`ls`\n  ```\n",
+        "1. Run:\n\n       !`ls`\n",
+    ] {
+        let text = skill_md("review", "x", body);
+        assert_eq!(problem_of("review", &text).await, None, "{body:?}");
+    }
+    // A fence in a block quote isn't: what follows `>` is read as prose.
+    for body in ["> ```\n> !`ls`\n> ```\n", "> Run:\n>\n>     !`ls`\n"] {
         let text = skill_md("review", "x", body);
         assert_eq!(
             problem_of("review", &text).await,
@@ -763,12 +849,15 @@ async fn a_name_chosen_isnt_missing_if_the_read_stopped_before_it_was_looked_for
 }
 
 #[test]
-fn past_its_deadline_a_read_gives_what_it_has_and_the_apps_built_in_skills() {
+fn past_its_deadline_a_read_stops_and_no_later_source_takes_a_name() {
     let dir = Dir::new();
-    good(&dir.path("skills"), "slow", "x");
+    good(&dir.path("skills"), "slow", "The folder's.");
+    // The app's own built-in skill comes first; after the folder, a
+    // built-in one of the name the folder holds.
     let skills = Skills::new()
+        .embedded(embedded("brand", "x", ""))
         .folder(dir.path("skills"))
-        .embedded(embedded("brand", "x", ""));
+        .embedded(embedded("slow", "Built in.", ""));
     let library = Library::for_test(&skills);
     let only = SkillChoice::only(["slow", "brand"]);
     let past = std::time::Instant::now();
@@ -778,7 +867,11 @@ fn past_its_deadline_a_read_gives_what_it_has_and_the_apps_built_in_skills() {
         .collect();
     assert_eq!(names, [("brand", None)]);
     let read = library.read_until(&dir.0, &only, false, None).infos();
-    assert_eq!(read.len(), 2);
+    let found: Vec<_> = (read.iter())
+        .map(|skill| (skill.name.as_str(), skill.description.as_str()))
+        .collect();
+    assert_eq!(found, [("brand", "x"), ("slow", "The folder's.")]);
+    library.remove_embedded();
 }
 
 /// A `SKILL.md` embedded in the app, for `name`.
@@ -850,6 +943,40 @@ fn one_embedded_skill_that_cant_be_written_leaves_the_rest_written() {
         "{read:?}"
     );
     assert_eq!(read[1].problem, None);
+}
+
+/// A folder holding a file `name`, with `text`.
+fn holding(at: &Path, name: &str, text: &str) {
+    std::fs::create_dir_all(at).unwrap();
+    std::fs::write(at.join(name), text).unwrap();
+}
+
+#[test]
+fn a_folder_made_by_another_first_start_meanwhile_is_swapped_with() {
+    let dir = Dir::new();
+    let (fresh, root) = (dir.path("fresh"), dir.path("root"));
+    holding(&fresh, "mine", "new");
+    // Another CAF's first start writes the folder just as this one's does.
+    swap_in(&fresh, &root, || holding(&root, "theirs", "new too")).unwrap();
+    assert!(root.join("mine").exists());
+    assert!(
+        fresh.join("theirs").exists(),
+        "theirs, swapped out, to remove"
+    );
+}
+
+#[test]
+fn moving_the_folder_aside_puts_it_back_if_the_new_one_cant_take_its_place() {
+    let dir = Dir::new();
+    let (root, old) = (dir.path("root"), dir.path("old"));
+    holding(&root, "kept", "as it was");
+    // No new folder to move in.
+    assert!(swap_aside(&dir.path("fresh"), &root, &old).is_err());
+    assert_eq!(
+        std::fs::read_to_string(root.join("kept")).unwrap(),
+        "as it was"
+    );
+    assert!(!old.exists());
 }
 
 #[test]
