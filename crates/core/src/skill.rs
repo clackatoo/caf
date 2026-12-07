@@ -225,7 +225,33 @@ impl SkillProblem {
     /// name isn't its folder's, `review`".
     #[must_use]
     pub fn words(&self) -> String {
-        todo!("CAF-27's build")
+        match self {
+            Self::BadName => format!(
+                "its name isn't one: 1 to {MOST_SKILL_NAME} lowercase letters, digits and \
+                 hyphens, with no hyphen first, last or twice in a row"
+            ),
+            Self::NameMismatch { folder } => format!("its name isn't its folder's, `{folder}`"),
+            Self::NoDescription => "it has no description".to_owned(),
+            Self::DescriptionTooLong => {
+                format!("its description is longer than {MOST_SKILL_DESCRIPTION} characters")
+            }
+            Self::TooBig => format!(
+                "it's too big: a SKILL.md may be at most {} KiB, and a skill built into the \
+                 app {} MiB",
+                MOST_SKILL_FILE >> 10,
+                MOST_EMBEDDED_SKILL >> 20
+            ),
+            Self::Unsupported(field) => format!("it uses `{field}`, which CAF doesn't support"),
+            Self::ShellLines => {
+                "it runs shell commands as it's loaded, which CAF doesn't support".to_owned()
+            }
+            Self::NumberedArguments => "it takes its arguments by number ($0, $ARGUMENTS[1]), \
+                 which CAF doesn't support"
+                .to_owned(),
+            Self::BadFrontmatter(why) => format!("its frontmatter can't be read: {why}"),
+            Self::Unreadable(why) => format!("its SKILL.md can't be read: {why}"),
+            Self::Missing => "it can't be found".to_owned(),
+        }
     }
 }
 
@@ -296,8 +322,156 @@ pub enum SkillLoad {
 /// order given. At most [`MOST_SKILL_LISTING`] bytes: past it,
 /// descriptions are left off from the end first, then skills, with
 /// "…and N more skills". `None` if no skill is listed.
+///
+/// A description is put on one line, its white space each a space.
 #[must_use]
 pub fn listing(skills: &[SkillInfo]) -> Option<String> {
-    let _ = skills;
-    todo!("CAF-27's build")
+    const HEAD: &str = "The following skills are available for use with the Skill tool:\n\n";
+    let listed: Vec<&SkillInfo> = (skills.iter())
+        .filter(|skill| skill.model_invocable && skill.usable())
+        .collect();
+    if listed.is_empty() {
+        return None;
+    }
+    let mut lines: Vec<String> = (listed.iter())
+        .map(|skill| {
+            let description = skill.description.split_whitespace().collect::<Vec<_>>();
+            if description.is_empty() {
+                format!("- {}", skill.name)
+            } else {
+                format!("- {}: {}", skill.name, description.join(" "))
+            }
+        })
+        .collect();
+    let more_line = |more: usize| match more {
+        0 => String::new(),
+        1 => "…and 1 more skill".to_owned(),
+        more => format!("…and {more} more skills"),
+    };
+    let size = |lines: &[String], more: usize| {
+        let more = more_line(more);
+        let parts = lines.len() + usize::from(!more.is_empty());
+        HEAD.len() + lines.iter().map(String::len).sum::<usize>() + more.len() + parts - 1
+    };
+    // Descriptions go first, from the end.
+    let mut at = lines.len();
+    while at > 0 && size(&lines, 0) > MOST_SKILL_LISTING {
+        at -= 1;
+        lines[at] = format!("- {}", listed[at].name);
+    }
+    // Then skills, from the end, with a line saying how many.
+    let mut more = 0;
+    while !lines.is_empty() && size(&lines, more) > MOST_SKILL_LISTING {
+        lines.pop();
+        more += 1;
+    }
+    let mut listing = HEAD.to_owned();
+    listing.push_str(&lines.join("\n"));
+    if more > 0 {
+        if !lines.is_empty() {
+            listing.push('\n');
+        }
+        listing.push_str(&more_line(more));
+    }
+    Some(listing)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn skill(name: &str, description: &str) -> SkillInfo {
+        SkillInfo::new(name, description, SkillSource::Embedded)
+    }
+
+    #[test]
+    fn the_listing_has_only_the_skills_the_model_may_use() {
+        let skills = [
+            skill("review", "Reviews a change."),
+            skill("deploy", "Deploys.").user_only(),
+            skill("broken", "Broken.").with_problem(SkillProblem::ShellLines),
+            skill("notes", "Takes notes,\n  briefly.").model_only(),
+        ];
+        assert_eq!(
+            listing(&skills).as_deref(),
+            Some(
+                "The following skills are available for use with the Skill tool:\n\n\
+                 - review: Reviews a change.\n\
+                 - notes: Takes notes, briefly."
+            )
+        );
+        assert_eq!(listing(&skills[1..3]), None);
+        assert_eq!(listing(&[]), None);
+    }
+
+    #[test]
+    fn a_long_listing_loses_descriptions_from_the_end_first() {
+        let long = "x".repeat(1000);
+        let skills: Vec<_> = (0..10)
+            .map(|n| skill(&format!("skill-{n}"), &long))
+            .collect();
+        let listed = listing(&skills).unwrap();
+        assert!(listed.len() <= MOST_SKILL_LISTING);
+        assert!(listed.contains(&format!("- skill-7: {long}\n- skill-8\n- skill-9")));
+        assert!(listed.ends_with("- skill-9"));
+    }
+
+    #[test]
+    fn a_listing_too_long_without_descriptions_loses_skills_from_the_end() {
+        let skills: Vec<_> = (0..256)
+            .map(|n| skill(&format!("{n:0>60}"), "What it does."))
+            .collect();
+        let listed = listing(&skills).unwrap();
+        assert!(listed.len() <= MOST_SKILL_LISTING);
+        let lines: Vec<_> = listed.lines().skip(2).collect();
+        let shown = lines.len() - 1;
+        assert!(shown > 100);
+        assert_eq!(lines[0], format!("- {:0>60}", 0));
+        assert_eq!(lines[shown - 1], format!("- {:0>60}", shown - 1));
+        assert_eq!(lines[shown], format!("…and {} more skills", 256 - shown));
+        // Nothing more would have fitted.
+        assert!(listed.len() + 64 > MOST_SKILL_LISTING);
+    }
+
+    #[test]
+    fn every_problem_has_words() {
+        let cases = [
+            (SkillProblem::BadName, "its name isn't one"),
+            (
+                SkillProblem::NameMismatch {
+                    folder: "review".to_owned(),
+                },
+                "its name isn't its folder's, `review`",
+            ),
+            (SkillProblem::NoDescription, "it has no description"),
+            (
+                SkillProblem::DescriptionTooLong,
+                "its description is longer than 1024 characters",
+            ),
+            (SkillProblem::TooBig, "it's too big"),
+            (
+                SkillProblem::Unsupported("allowed-tools".to_owned()),
+                "it uses `allowed-tools`, which CAF doesn't support",
+            ),
+            (SkillProblem::ShellLines, "it runs shell commands"),
+            (
+                SkillProblem::NumberedArguments,
+                "it takes its arguments by number",
+            ),
+            (
+                SkillProblem::BadFrontmatter("no name".to_owned()),
+                "its frontmatter can't be read: no name",
+            ),
+            (
+                SkillProblem::Unreadable("permission denied".to_owned()),
+                "its SKILL.md can't be read: permission denied",
+            ),
+            (SkillProblem::Missing, "it can't be found"),
+        ];
+        for (problem, starts) in cases {
+            let words = problem.words();
+            assert!(words.starts_with(starts), "{problem:?}: {words}");
+            assert!(!words.ends_with('.'), "{problem:?}: {words}");
+        }
+    }
 }

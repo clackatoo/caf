@@ -47,6 +47,8 @@ serde = { version = "1.0", features = ["derive"] }
 # raw_value: a message's params stay unparsed until the core knows what
 # they are, so one big tool output is read once.
 serde_json = { version = "1.0", features = ["raw_value"] }
+# A skill's frontmatter, in its SKILL.md.
+serde_yaml_ng = "0.10"
 # TypeScript types for caf-core's, behind its feature `ts`. serde-json-impl:
 # raw JSON is `JsonValue`. no-serde-warnings: the one serde attribute it
 # warns of, `deserialize_with` on `AgentEvent::Stderr`, only reads, and its
