@@ -139,6 +139,11 @@ impl<A: AppItem, D: AppData> Core<A, D> {
                 app_tools,
                 tools_lost: false,
                 given: None,
+                skills: super::state::ChatSkills {
+                    choice: open.tools.skills,
+                    trust_project: open.trust_project,
+                    ..super::state::ChatSkills::default()
+                },
             },
         );
         self.serve(chat, out);
@@ -259,6 +264,13 @@ impl<A: AppItem, D: AppData> Core<A, D> {
                 out,
             );
         }
+        // Its skills are read first, as the model's told of them.
+        if !self.skills_ready(now, chat, out) {
+            return;
+        }
+        let Some(run) = self.runs.get(&chat) else {
+            return;
+        };
         let how = match &run.session {
             None => How::New,
             Some(_) if caps.resume => How::Resume,
@@ -270,6 +282,8 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         let tools_note = (how != How::New)
             .then(|| self.tools_note_for(chat, &profile))
             .flatten();
+        let skills = self.skills_listing(chat);
+        self.skills_used(chat);
         let Some(run) = self.runs.get_mut(&chat) else {
             return;
         };
@@ -294,9 +308,10 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             params["sessionId"] = json!(session.0);
         }
         let mut own = own_instructions(&self.host.name, &run.caf_tools, &run.app_tools);
-        if let Some(note) = tools_note {
+        // Then the skills it may use, before the app's own instructions.
+        for paragraph in tools_note.into_iter().chain(skills) {
             own.push_str("\n\n");
-            own.push_str(&note);
+            own.push_str(&paragraph);
         }
         let mcp_start = self.host.timers.mcp_start;
         if let Some(meta) = profile.stripped(&own, run.instructions.as_deref(), mcp_start) {

@@ -1411,10 +1411,19 @@ pub(crate) struct SettingsStyle {
 /// given CAF's tools `tools` and the app's own tools named `app`: they
 /// take the place of the agent's built-in ones, which describe tools it
 /// no longer has. The app's own come after them. What each of the app's
-/// tools does is its description's to say.
+/// tools does is its description's to say. Skill, beside none of CAF's
+/// others, is named after the app's, if any: it does nothing in the
+/// chat's folder.
 pub(crate) fn own_instructions(host: &str, tools: &[CafTool], app: &[String]) -> String {
     let apps = app.join(", ");
-    match (only_task_stop(tools, app), app.is_empty()) {
+    let (others, skill) = without_skill(tools);
+    match (only_task_stop(&others, app), app.is_empty()) {
+        (true, true) if skill => format!(
+            "You are working inside {host}, the app the user is talking to you in. {host} gives \
+             you the tool Skill, to use skills. You have no other tools of your own: you can't \
+             read or change files, run commands or browse the web, except through tools {host} \
+             gives you. Answer in Markdown."
+        ),
         (true, true) => format!(
             "You are working inside {host}, the app the user is talking to you in. You have no \
              tools of your own: you can't read or change files, run commands or browse the web, \
@@ -1425,7 +1434,7 @@ pub(crate) fn own_instructions(host: &str, tools: &[CafTool], app: &[String]) ->
              you tools of its own ({apps}){}, asking the user's leave where they must. You have \
              no other tools of your own: you can't read or change files, run commands or browse \
              the web, except through tools {host} gives you. Answer in Markdown.",
-            task_stop(tools)
+            beside_apps(&others, skill)
         ),
         (false, true) => format!(
             "You are working inside {host}, the app the user is talking to you in. {host} gives \
@@ -1449,8 +1458,13 @@ pub(crate) fn own_instructions(host: &str, tools: &[CafTool], app: &[String]) ->
 /// app's own tools named `app`, in a line, `host` being the app's name.
 pub(crate) fn served_instructions(host: &str, tools: &[CafTool], app: &[String]) -> String {
     let apps = app.join(", ");
-    match (only_task_stop(tools, app), app.is_empty()) {
-        (true, _) => format!("{host}'s own tools ({apps}){}.", task_stop(tools)),
+    let (others, skill) = without_skill(tools);
+    match (only_task_stop(&others, app), app.is_empty()) {
+        (true, true) if skill => format!("{host}'s tool Skill, to use skills."),
+        (true, _) => format!(
+            "{host}'s own tools ({apps}){}.",
+            beside_apps(&others, skill)
+        ),
         (false, true) => format!(
             "{host}'s tools to {}, in the folder you're working in.",
             tool_uses(tools, !app.is_empty())
@@ -1462,18 +1476,30 @@ pub(crate) fn served_instructions(host: &str, tools: &[CafTool], app: &[String])
     }
 }
 
+/// CAF's tools `tools` but Skill, and whether Skill is one of them.
+fn without_skill(tools: &[CafTool]) -> (Vec<CafTool>, bool) {
+    let others = (tools.iter().copied())
+        .filter(|tool| *tool != CafTool::Skill)
+        .collect();
+    (others, tools.contains(&CafTool::Skill))
+}
+
 /// Whether CAF's tools `tools` are none, or only TaskStop, served for the
 /// jobs of the app's tools `app`: the app's are then all the chat has.
 fn only_task_stop(tools: &[CafTool], app: &[String]) -> bool {
     tools.is_empty() || (!app.is_empty() && tools == [CafTool::TaskStop])
 }
 
-/// What's said of TaskStop beside the app's tools alone, if `tools` has it.
-fn task_stop(tools: &[CafTool]) -> &'static str {
-    if tools.contains(&CafTool::TaskStop) {
-        ", and TaskStop to stop their background tasks"
-    } else {
-        ""
+/// What's said of TaskStop beside the app's tools alone, if `tools` has
+/// it, and of Skill, if `skill`: ", TaskStop to stop their background
+/// tasks, and Skill to use skills".
+fn beside_apps(tools: &[CafTool], skill: bool) -> &'static str {
+    let stop = tools.contains(&CafTool::TaskStop);
+    match (stop, skill) {
+        (true, true) => ", TaskStop to stop their background tasks, and Skill to use skills",
+        (true, false) => ", and TaskStop to stop their background tasks",
+        (false, true) => ", and Skill to use skills",
+        (false, false) => "",
     }
 }
 

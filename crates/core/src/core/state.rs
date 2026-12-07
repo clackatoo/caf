@@ -14,12 +14,14 @@ use crate::acp::RequestId;
 use crate::agent::{InstallState, McpServer, SignInState};
 use crate::chat::{AppItem, Cost, Note, Turn};
 use crate::ids::{
-    AgentName, AgentSessionId, ChatId, ConnectionId, ItemId, QuestionId, Ticket, TurnId,
+    AgentName, AgentSessionId, ChatId, ConnectionId, ItemId, QuestionId, SkillRequest, Ticket,
+    TurnId,
 };
 use crate::install::Platform;
 use crate::profiles::ProfileReport;
 use crate::question::PermissionOption;
 use crate::settings::{KnownSettings, SettingChoice};
+use crate::skill::{SkillChoice, SkillInfo};
 use crate::time::{Mono, Wall};
 
 /// Gives out ids, in order, from one counter, so no two things of any
@@ -416,6 +418,70 @@ pub(super) struct Run<A: AppItem> {
     /// notice joins them, until a message or the app's notice is queued,
     /// which they then go before.
     pub(super) notices_held: bool,
+    /// Its skills: which it may use, and what's known of them.
+    pub(super) skills: ChatSkills,
+}
+
+/// A chat's skills ([`skill`](crate::skill)): which it may use, whether it
+/// trusts its project's, and what was read of them. None of it is saved.
+#[derive(Debug, Default, Serialize)]
+#[cfg_attr(feature = "inspect", derive(Clone))]
+pub(super) struct ChatSkills {
+    /// Which of the app's skills it may use.
+    pub(super) choice: SkillChoice,
+    /// Whether it trusts its project's.
+    pub(super) trust_project: bool,
+    /// Its skills, as last read, in the order the model is told of them:
+    /// none until they're read, nor while reading them last failed.
+    pub(super) known: Vec<SkillInfo>,
+    /// Where it is with reading them for the session it opens next.
+    pub(super) read: SkillsRead,
+    /// The skill being loaded for its next turn to send, which began with
+    /// `/name`.
+    pub(super) load: Option<SkillLoading>,
+}
+
+/// Where a chat is with reading its skills, which is done each time its
+/// session is about to open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", content = "value")]
+pub(super) enum SkillsRead {
+    /// To be read before its session next opens.
+    #[default]
+    Due,
+    /// Asked for, as `request`: its session waits for them until `by`.
+    Asked {
+        /// The read.
+        request: SkillRequest,
+        /// When the session stops waiting, and opens without them.
+        by: Mono,
+    },
+    /// Read, or given up on, for the session opening now.
+    Done,
+}
+
+/// The skill being loaded for a turn waiting to be sent.
+#[derive(Clone, Debug, Serialize)]
+pub(super) struct SkillLoading {
+    /// The turn.
+    pub(super) turn: TurnId,
+    /// Where it is.
+    pub(super) state: Loading,
+}
+
+/// Where loading a skill for a turn is.
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "type", content = "value")]
+pub(super) enum Loading {
+    /// Asked for, as `request`: the turn fails if it isn't loaded by `by`.
+    Asked {
+        /// The load.
+        request: SkillRequest,
+        /// When it's given up on.
+        by: Mono,
+    },
+    /// Loaded: what the agent's given of it, after what the user typed.
+    Loaded(String),
 }
 
 /// Where a chat is with its session.

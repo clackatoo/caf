@@ -72,6 +72,15 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         self.call_off_shutdown(now);
         self.end_agent_turn(now, chat);
         self.release_notices(chat);
+        // A message that begins with `/name` for one of the chat's skills
+        // runs it: only CAF says so.
+        let starter = match starter {
+            Starter::User(mut message) => {
+                message.skill = self.skill_run_by(chat, &message);
+                Starter::User(message)
+            }
+            starter => starter,
+        };
         self.add_turn(
             chat,
             Turn {
@@ -187,6 +196,15 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             return;
         };
         let prompt: Vec<Value> = match self.turn(chat, turn).map(|each| &each.starter) {
+            // One that runs a skill goes once the skill is loaded.
+            Some(Starter::User(message)) if message.skill.is_some() => {
+                let message = message.clone();
+                let skill = message.skill.clone().unwrap_or_default();
+                match self.skill_prompt(now, chat, turn, (&message, &skill), out) {
+                    Some(text) => vec![json!({ "type": "text", "text": text })],
+                    None => return,
+                }
+            }
             Some(Starter::User(message)) => (message.parts.iter())
                 .map(|part| match part {
                     Part::Text(text) => json!({ "type": "text", "text": text }),
@@ -208,6 +226,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         };
         let sent = self.as_sent(chat);
         if let Some(run) = self.runs.get_mut(&chat) {
+            run.skills.load = None;
             run.running = Some(Running {
                 turn,
                 proc,
@@ -551,6 +570,10 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             }
         }
         let stopped = !waiting.is_empty();
+        // A skill being loaded for one is for nothing now.
+        if stopped && let Some(run) = self.runs.get_mut(&chat) {
+            run.skills.load = None;
+        }
         for turn in waiting {
             self.set_life(now, chat, turn, TurnLife::Stopped);
         }

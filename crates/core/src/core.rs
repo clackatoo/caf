@@ -14,6 +14,7 @@ mod saving;
 mod sessions;
 mod settings;
 mod setup;
+mod skills;
 mod spending;
 mod state;
 mod timers;
@@ -461,13 +462,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             Event::Limits(limits) => self.limits_given(now, limits),
             Event::Serving(serving) => self.serving_given(serving, out),
             Event::Relay { chat, change } => self.relay_changed(now, chat, change, out),
-            // CAF-27's build: nothing asks for skills yet, so nothing
-            // waits for what comes of it.
-            Event::Skills { chat, event } => report(
-                out,
-                Level::Debug,
-                format!("skills not asked for, for chat {chat}: {event:?}"),
-            ),
+            Event::Skills { chat, event } => self.skill_event(now, chat, event, out),
         }
         self.finish(now, out);
     }
@@ -1085,8 +1080,8 @@ impl<A: AppItem, D: AppData> Core<A, D> {
     /// `None` if there's no such chat.
     #[must_use]
     pub fn skills(&self, chat: ChatId) -> Option<&[crate::skill::SkillInfo]> {
-        let _ = chat;
-        todo!("CAF-27's build")
+        self.chats.get(&chat)?;
+        Some(self.runs.get(&chat).map_or(&[], |run| &run.skills.known))
     }
 
     /// Every chat, oldest first.

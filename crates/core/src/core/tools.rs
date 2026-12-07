@@ -643,6 +643,8 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             }
             // It stops only what its own chat started: no one's asked.
             Action::Stop { .. } => self.run_call(call, Decision::NotAsked, out),
+            // It only reads one of the chat's own skills: no one's asked.
+            Action::UseSkill { .. } => self.run_call(call, Decision::NotAsked, out),
             _ => self.decide(call, out),
         }
     }
