@@ -89,6 +89,7 @@ use caf_core::ids::{AgentName, ChangeNo};
 use caf_core::question::Answer;
 use caf_core::save::{CannotRestore, RestoreChat, SavedChat, SavedState};
 use caf_core::settings::SettingChoice;
+use caf_core::skill::SkillInfo;
 use caf_core::usage::{BadQuery, ModelPrice, PriceTable, Summary, UsageQuery};
 use caf_core::viewer::ChatSummary;
 use caf_core::{
@@ -104,6 +105,7 @@ use tokio::task::{AbortHandle, JoinHandle, JoinSet};
 use crate::agent::{AgentDriver, AgentLimits};
 use crate::policy::{AlwaysAsk, Policy};
 use crate::setup::SetupDriver;
+use crate::skills::Skills;
 use crate::steps::{Step, Steps};
 use crate::storage::StorageDriver;
 use crate::timer::TimerDriver;
@@ -214,6 +216,15 @@ pub struct Config<A: AppItem = NoAppItems> {
     /// else: [`Caf::try_start`] checks it does, and says if it doesn't;
     /// [`Caf::start`] panics.
     pub tools: ToolsConfig<A>,
+    /// Where the app's skills come from ([`caf_core::skill`]), which the
+    /// tools driver reads for each chat as its session opens: none by
+    /// default. A chat chooses among them
+    /// ([`Tools::skills`](caf_core::Tools::skills)), and has its
+    /// project's only if it trusts it
+    /// ([`OpenChat::trust_project`](caf_core::OpenChat::trust_project)).
+    /// Skills are served with CAF's tools, so they need
+    /// [`tools`](Self::tools) to serve them.
+    pub skills: Skills,
 }
 
 /// Where the usage ledger is, and whether prices are fetched.
@@ -263,6 +274,7 @@ impl<A: AppItem> Config<A> {
             store: None,
             usage: UsageConfig::for_user(),
             tools: ToolsConfig::default(),
+            skills: Skills::new(),
         }
     }
 }
@@ -983,6 +995,24 @@ impl<A: AppItem, D: AppData> Caf<A, D> {
         self.downgrade().usage(query).await
     }
 
+    /// The skills a chat in `cwd` would have, all of them, its project's
+    /// only if `trust_project`, read from [`Config::skills`] as the tools
+    /// driver reads them for a chat: for a settings screen, say, listing
+    /// what a chat may choose from ([`Tools::skills`](caf_core::Tools::skills)).
+    /// Read off CAF's loop, so it holds up no chat.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Gone`].
+    pub async fn read_skills(
+        &self,
+        cwd: PathBuf,
+        trust_project: bool,
+    ) -> Result<Vec<SkillInfo>, Error> {
+        let _ = (cwd, trust_project);
+        todo!("CAF-27's build")
+    }
+
     /// Sets the user's own price for a model, by the agent's id for it,
     /// or with `None` clears it, for every CAF app using the same ledger.
     /// Every chat's spend is worked out again with it. See
@@ -1152,6 +1182,18 @@ impl<A: AppItem, D: AppData> ChatHandle<A, D> {
         (self.caf)
             .ask(|reply| Command::SetData { chat, data, reply })
             .await
+    }
+
+    /// The chat's skills, as last read, in the order the model is told of
+    /// them, those that can't be used included: none until they've been
+    /// read, as its agent session first opens. See
+    /// [`caf_core::Core::skills`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`] with [`Refused::NoSuchChat`], or [`Error::Gone`].
+    pub async fn skills(&self) -> Result<Vec<SkillInfo>, Error> {
+        todo!("CAF-27's build")
     }
 
     /// The chat's data slot. See [`caf_core::Core::data`].

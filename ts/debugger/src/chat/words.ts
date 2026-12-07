@@ -25,6 +25,7 @@ import type {
   SettingChoice,
   SignedInAs,
   SignInState,
+  SkillProblem,
   ToolKind,
   ToolStatus,
   ToolNamed,
@@ -158,10 +159,42 @@ export function failureText(reason: DeepReadonly<FailureReason>): string {
       return "The agent's answer made no sense."
     case 'SettingNotApplied':
       return "A setting chosen for this chat, such as a model, couldn't be applied, so CAF didn't send the message. The app's default, or else the agent's own, applies now: sending it again uses that."
+    case 'SkillUnavailable':
+      return `The ${reason.value.skill} skill couldn't be loaded, so CAF didn't send the message: ${skillProblemText(reason.value.why)}`
     case 'Other':
       return 'The agent reported an error.'
     default:
       return `It failed, for a reason this viewer doesn't know (${tagOf(reason)}).`
+  }
+}
+
+/** Why a skill can't be used, as words to follow "can't be used: ". */
+export function skillProblemText(problem: DeepReadonly<SkillProblem>): string {
+  switch (problem.type) {
+    case 'BadName':
+      return "its name isn't one: 1 to 64 lowercase letters, digits and hyphens, with no hyphen first, last or twice in a row."
+    case 'NameMismatch':
+      return `its name isn't its folder's, ${problem.value.folder}.`
+    case 'NoDescription':
+      return 'it has no description.'
+    case 'DescriptionTooLong':
+      return 'its description is longer than 1024 characters.'
+    case 'TooBig':
+      return "it's too big."
+    case 'Unsupported':
+      return `it asks for ${problem.value}, which CAF doesn't do.`
+    case 'ShellLines':
+      return "it runs shell commands as it's loaded, which CAF doesn't."
+    case 'NumberedArguments':
+      return "it takes its arguments by number, which CAF doesn't."
+    case 'BadFrontmatter':
+      return `its frontmatter can't be read: ${problem.value}`
+    case 'Unreadable':
+      return `its SKILL.md couldn't be read: ${problem.value}`
+    case 'Missing':
+      return "it wasn't found."
+    default:
+      return `for a reason this viewer doesn't know (${tagOf(problem)}).`
   }
 }
 
@@ -201,6 +234,8 @@ export function noteText(note: DeepReadonly<Note>): string {
       return "CAF's tools stopped working for this conversation; they'll be back when it's opened again."
     case 'ToolsChanged':
       return toolsChangedText(note.value.changed, note.value.removed)
+    case 'SkillsUnread':
+      return `This chat's skills couldn't be read (${note.value.why}), so the agent started without them. They'll be read again when it's opened again.`
     case 'AgentChanged':
     case 'NotOffered':
     case 'NotApplied':

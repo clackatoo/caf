@@ -132,6 +132,10 @@ pub struct Header {
 )]
 #[serde(tag = "type", content = "value")]
 #[serde(bound = "A: AppItem, D: AppData")]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "nearly every entry is a change: boxing it would box nearly every entry to make the rare others smaller"
+)]
 pub enum Entry<A: AppItem = NoAppItems, D: AppData = NoAppData> {
     /// A change to its record, as viewers get them, but squashed: a
     /// save's worth of streamed words to one item is one change.

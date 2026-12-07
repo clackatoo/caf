@@ -713,6 +713,9 @@ export class Connection {
         }
         return pending.resolve(value.summary);
       }
+      case "Skills":
+        // CAF-27's build: a chat's skills aren't kept here yet.
+        return;
       case "Welcome":
       case "NoCommonVersion":
         return this.#end();
@@ -927,6 +930,7 @@ const KNOWN = new Set([
   "Saved",
   "Done",
   "Usage",
+  "Skills",
 ]);
 
 /** A message from CAF as far as `{ type, value }`, or null if it isn't one. */

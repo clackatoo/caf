@@ -36,8 +36,8 @@ use crate::question::{
 };
 use crate::save::{CannotRestore, Header, SavedChat, SavedState};
 use crate::settings::{KnownSettings, LearnFailure, ModelUsed, SettingChoice};
-use crate::skill::{SkillChoice, SkillInfo, SkillProblem, SkillSource};
 use crate::shape::{account_limits, model_price, settings, spend, turn_usage};
+use crate::skill::{SkillChoice, SkillInfo, SkillProblem, SkillSource};
 use crate::time::{End, Wall, Window};
 use crate::tool::{
     Action, CafTool, Cut, DecidedBy, Decision, Diff, DiffLine, Ending, Hunk, Image, LineChange,
@@ -342,7 +342,8 @@ fn chat() -> Chat {
     skill.input = Some(json!({ "skill": "review", "args": "src/lib.rs" }));
     skill.input_cut = None;
     skill.result = vec![Piece::Text(Text {
-        text: "Base directory for this skill: /work/.agents/skills/review\n\nReview the code.".into(),
+        text: "Base directory for this skill: /work/.agents/skills/review\n\nReview the code."
+            .into(),
         cut: None,
     })];
     items.push(item(50, ended(125, 126), ItemKind::Tool(Box::new(skill))));

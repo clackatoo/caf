@@ -270,9 +270,9 @@ impl SkillChoice {
 pub enum SkillLoad {
     /// It loaded.
     Loaded {
-        /// What the agent is given: "Base directory for this skill:
-        /// <folder>", a blank line, and its body, with what it was given
-        /// put in.
+        /// What the agent is given: "Base directory for this skill: "
+        /// and the skill's folder, a blank line, and its body, with what
+        /// it was given put in.
         text: String,
     },
     /// The chat has no skill of that name.
