@@ -152,7 +152,15 @@ and TaskStop with Bash, served through the debugger itself; untick it for
 only the agent's own. With them comes the debugger's own tool, `word_count`, which counts the
 words in a text and only reads: a small example of
 [an app's own tools](~caf/concepts/your-own-tools), in
-`crates/debugger/src/live.rs`.
+`crates/debugger/src/live.rs`. And with them comes its example
+[skill](~caf/concepts/giving-your-agent-skills), `summarise`, built into the
+debugger, from `crates/debugger/skills/summarise`: it summarises a file or
+some text in the house style of a file beside it, and counts the summary's
+words with `word_count`. Ask the agent for a summary and it uses it, or
+type `/summarise` and what to summarise: the composer offers it as you type
+`/`. The debugger reads no other skills, not yours in `~/.agents/skills`
+nor a project's, and trusts no project. A chat opened without CAF's tools
+has no skills.
 
 ## Choosing the model
 
