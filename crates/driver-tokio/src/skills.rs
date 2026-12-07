@@ -12,25 +12,34 @@
 //!   there: only for a chat that trusts its project, never through a
 //!   link, and only from folders and files that are the user's own.
 //! - **A skill is read again as it's loaded,** from where it was found
-//!   and nowhere else, so the agent gets it as it is now: changed, broken
-//!   or gone since.
+//!   and nowhere else, so the agent gets it as it is now: changed, broken,
+//!   fixed or gone since.
+//! - **Only `$ARGUMENTS`, `${SKILL_DIR}` and `${CLAUDE_SKILL_DIR}` are put
+//!   in.** A skill taking its arguments by number, `$ARGUMENTS[0]`, can't
+//!   be used, as CAF doesn't split them; a bare `$1` is left as it is,
+//!   only text, such as a price. Shell lines and numbered arguments in a
+//!   block of code, fenced or indented, are only examples.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
-use std::fs::Metadata;
+use std::ffi::{OsStr, OsString};
+use std::fs::File;
 use std::io::{self, Read as _, Write as _};
-use std::os::unix::fs::{
-    DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
-};
+use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use caf_core::skill::{
     MOST_EMBEDDED_SKILL, MOST_PROJECT_SKILLS, MOST_SKILL_DESCRIPTION, MOST_SKILL_FILE,
     MOST_SKILL_FOLDERS, MOST_SKILL_NAME, MOST_SKILLS, SkillChoice, SkillInfo, SkillLoad,
     SkillProblem, SkillSource,
 };
+use rustix::fs::{CWD, Dir, FileType, Mode, OFlags, fstat, openat};
+use rustix::io::Errno;
 use serde_yaml_ng::Value;
 
 /// Where the app's skills come from, in order: a skill's name is the first
@@ -170,14 +179,16 @@ impl EmbeddedSkill {
     /// `scripts/check.sh`, holding `bytes`. It's written read-only; one
     /// whose bytes start with `#!`, a script, is written runnable too, so
     /// the skill's instructions can run it by its path, such as
-    /// `./scripts/check.sh`. A path that isn't relative,
-    /// or climbs out of the folder with `..`, makes the skill one that
-    /// can't be used; so does the files coming to more than
-    /// [`MOST_EMBEDDED_SKILL`](caf_core::skill::MOST_EMBEDDED_SKILL). The
-    /// same path given again replaces the file.
+    /// `./scripts/check.sh`. The path is taken without its `.` parts, so
+    /// `./SKILL.md` is `SKILL.md`, and the same path given again replaces
+    /// the file. One that isn't relative, or climbs out of the folder with
+    /// `..`, or is also the folder of another of its files, makes the skill
+    /// one that can't be used, and it isn't written; so does the files
+    /// coming to more than
+    /// [`MOST_EMBEDDED_SKILL`](caf_core::skill::MOST_EMBEDDED_SKILL).
     #[must_use]
     pub fn file(mut self, path: impl Into<String>, bytes: impl Into<Cow<'static, [u8]>>) -> Self {
-        let path = path.into();
+        let path = normal(path.into());
         self.files.retain(|(each, _)| *each != path);
         self.files.push((path, bytes.into()));
         self
@@ -193,14 +204,8 @@ impl EmbeddedSkill {
     /// Its `SKILL.md`, as text, or why it can't be used: its files are
     /// checked whole first, as they're written whole.
     fn skill_md(&self) -> Result<&str, SkillProblem> {
-        let size: usize = self.files.iter().map(|(_, bytes)| bytes.len()).sum();
-        if size > MOST_EMBEDDED_SKILL {
-            return Err(SkillProblem::TooBig);
-        }
-        if let Some((path, _)) = self.files.iter().find(|(path, _)| !within(path)) {
-            return Err(SkillProblem::Unreadable(format!(
-                "its file `{path}` isn't a path within its folder"
-            )));
+        if let Some(problem) = self.files_problem() {
+            return Err(problem);
         }
         let Some((_, bytes)) = self.files.iter().find(|(path, _)| path == SKILL_MD) else {
             return Err(SkillProblem::Unreadable("it has none".to_owned()));
@@ -211,31 +216,63 @@ impl EmbeddedSkill {
         std::str::from_utf8(bytes).map_err(|_| not_text())
     }
 
+    /// What's wrong with its files, as a whole, if anything: too big, a
+    /// path outside its folder, or a file that's also a folder of others.
+    fn files_problem(&self) -> Option<SkillProblem> {
+        let size: usize = self.files.iter().map(|(_, bytes)| bytes.len()).sum();
+        if size > MOST_EMBEDDED_SKILL {
+            return Some(SkillProblem::TooBig);
+        }
+        if let Some((path, _)) = self.files.iter().find(|(path, _)| !within(path)) {
+            return Some(SkillProblem::Unreadable(format!(
+                "its file `{path}` isn't a path within its folder"
+            )));
+        }
+        let holds = |folder: &str, path: &str| {
+            path.len() > folder.len()
+                && path.starts_with(folder)
+                && path.as_bytes()[folder.len()] == b'/'
+        };
+        let clash = (self.files.iter())
+            .find(|(folder, _)| self.files.iter().any(|(path, _)| holds(folder, path)));
+        clash.map(|(path, _)| {
+            SkillProblem::Unreadable(format!(
+                "its file `{path}` is also the folder of another of its files"
+            ))
+        })
+    }
+
     /// Whether it may be written: its name is one, so its folder is in
-    /// the folder of embedded skills, and its files are each within it,
-    /// and not too big.
+    /// the folder of embedded skills, and its files fit in it.
     fn writable(&self) -> bool {
-        is_a_name(&self.name)
-            && self.files.iter().all(|(path, _)| within(path))
-            && self
-                .files
-                .iter()
-                .map(|(_, bytes)| bytes.len())
-                .sum::<usize>()
-                <= MOST_EMBEDDED_SKILL
+        is_a_name(&self.name) && self.files_problem().is_none()
     }
 }
 
 /// The file a skill's folder holds.
 const SKILL_MD: &str = "SKILL.md";
 
-/// Whether `path` is a path within a folder: relative, and never `..`.
+/// Whether `path` is a path within a folder: relative, never `..`, and
+/// naming something, not the folder itself.
 fn within(path: &str) -> bool {
     let path = Path::new(path);
-    path.components().next().is_some()
-        && path
-            .components()
-            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+    (path.components()).any(|part| matches!(part, Component::Normal(_)))
+        && (path.components()).all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+}
+
+/// `path` without its `.` parts and doubled `/`, if it's a path within a
+/// folder; otherwise as it is, to be refused.
+fn normal(path: String) -> String {
+    if !within(&path) {
+        return path;
+    }
+    let parts: Vec<_> = (Path::new(&path).components())
+        .filter_map(|part| match part {
+            Component::Normal(part) => part.to_str(),
+            _ => None,
+        })
+        .collect();
+    parts.join("/")
 }
 
 /// Why a `SKILL.md` that isn't UTF-8 can't be read.
@@ -301,6 +338,8 @@ pub(crate) struct Library {
     skills: Skills,
     /// The folder each embedded skill's folder is written to.
     embedded: PathBuf,
+    /// The temporary folder that's in, for an app's tests: removed after.
+    scratch: Option<PathBuf>,
 }
 
 /// Who's loading a skill.
@@ -331,11 +370,16 @@ struct Found {
 /// Where a skill is, to load it from.
 #[derive(Debug)]
 enum At {
-    /// In a folder on disk.
-    Disk {
+    /// In a folder on disk: one of the app's, or the user's own.
+    Disk { folder: PathBuf },
+    /// In a project's `.agents/skills`: opened again from the project's
+    /// folder `top`, warily, as it was read, to load it.
+    Project {
+        top: PathBuf,
+        /// Its folder's name, as it is on disk.
+        name: OsString,
+        /// Its folder.
         folder: PathBuf,
-        /// Whether it's the project's, so read warily.
-        project: bool,
     },
     /// Built into the app: read as given, its folder named as it's
     /// written.
@@ -348,29 +392,42 @@ enum At {
 impl Library {
     /// The app's `skills`, its embedded ones written to `embedded`.
     pub(crate) fn new(skills: Skills, embedded: PathBuf) -> Self {
-        Self { skills, embedded }
+        Self {
+            skills,
+            embedded,
+            scratch: None,
+        }
     }
 
     /// `skills` for an app's tests ([`try_skills`], [`load_skill`]), its
-    /// embedded skills written to a temporary folder of their own.
+    /// embedded skills, if it has any, written to a new folder of their
+    /// own in the temporary folder, named at random, so nothing else can
+    /// have put it there first.
     pub(crate) fn for_test(skills: &Skills) -> Self {
-        static NO: AtomicU64 = AtomicU64::new(0);
-        let no = NO.fetch_add(1, Ordering::Relaxed);
-        let folder = std::env::temp_dir().join(format!("caf-skills-{}-{no}", std::process::id()));
-        let library = Self::new(skills.clone(), folder.join("skills"));
-        if library.embedded().next().is_some()
-            && let Err(error) = library.write_embedded()
-        {
-            log::warn!(target: "caf", "the app's skills couldn't be written to {}: {error}", folder.display());
+        let mut library = Self::new(skills.clone(), PathBuf::new());
+        if library.embedded().next().is_none() {
+            return library;
+        }
+        let scratch = match scratch_folder() {
+            Ok(scratch) => scratch,
+            Err(error) => {
+                log::warn!(target: "caf", "the app's skills couldn't be written to a temporary folder: {error}");
+                return library;
+            }
+        };
+        library.embedded = scratch.join("skills");
+        library.scratch = Some(scratch);
+        if let Err(error) = library.write_embedded() {
+            log::warn!(target: "caf", "the app's skills couldn't be written to {}: {error}", library.embedded.display());
         }
         library
     }
 
     /// Removes the temporary folder [`Library::for_test`] wrote its
-    /// embedded skills to.
+    /// embedded skills to, if it did.
     fn remove_embedded(&self) {
-        if let Some(folder) = self.embedded.parent() {
-            remove_all(folder);
+        if let Some(scratch) = &self.scratch {
+            remove_all(scratch);
         }
     }
 
@@ -382,9 +439,31 @@ impl Library {
         })
     }
 
+    /// Whether it has skills built into the app.
+    pub(crate) fn has_embedded(&self) -> bool {
+        self.embedded().next().is_some()
+    }
+
     /// The catalogue of a chat in `cwd` choosing `choice`, its project's
-    /// skills only if `trust_project`. Blocks, reading folders.
+    /// skills only if `trust_project`, read whole. Blocks, reading
+    /// folders.
     pub(crate) fn read(&self, cwd: &Path, choice: &SkillChoice, trust_project: bool) -> Catalogue {
+        self.read_until(cwd, choice, trust_project, None)
+    }
+
+    /// [`Library::read`], stopping `by` then, if it's given: from then on,
+    /// no more folders are looked in, so what's been found is answered
+    /// in time, and a project with folders slow to read can't cost the
+    /// chat every skill. Skills built into the app are taken all the same,
+    /// as they're read from memory. One the chat chose by name that wasn't
+    /// looked for isn't said to be missing.
+    pub(crate) fn read_until(
+        &self,
+        cwd: &Path,
+        choice: &SkillChoice,
+        trust_project: bool,
+        by: Option<Instant>,
+    ) -> Catalogue {
         if *choice == SkillChoice::None {
             return Catalogue::default();
         }
@@ -394,10 +473,16 @@ impl Library {
             names: HashSet::new(),
             folders: MOST_SKILL_FOLDERS,
             project: 0,
+            by,
+            cut: false,
         };
         for source in &self.skills.sources {
+            if walk.found_all() {
+                break;
+            }
             match source {
                 Source::Embedded(skill) => walk.embedded(skill, &self.embedded),
+                _ if walk.late() => {}
                 Source::Folder(folder) => walk.folder(folder, Kind::Folder),
                 Source::Personal(home) => {
                     if let Some(home) = home.clone().or_else(home_folder) {
@@ -406,20 +491,28 @@ impl Library {
                 }
                 Source::Project if trust_project => {
                     for folder in project_folders(cwd) {
+                        if walk.late() {
+                            break;
+                        }
                         walk.project(&folder);
                     }
                 }
                 Source::Project => {}
             }
         }
+        if walk.late() {
+            log::warn!(target: "caf", "reading the skills of a chat in {} took too long: it has those found in time", cwd.display());
+        }
         walk.done()
     }
 
     /// Writes the embedded skills to their folder, their files read-only,
     /// replacing what was there: through a new folder beside it, swapped
-    /// in whole.
-    /// One whose name or files would land outside its folder, or which
-    /// is too big, isn't written. Blocks.
+    /// with it whole, so it's never missing or half written. One whose
+    /// name or files would land outside its folder, or which is too big,
+    /// isn't written, and one that fails to be leaves the rest written.
+    /// The new folders of writers that are gone, left behind, are removed
+    /// first. Blocks.
     pub(crate) fn write_embedded(&self) -> io::Result<()> {
         let root = &self.embedded;
         let (Some(parent), Some(name)) = (root.parent(), root.file_name()) else {
@@ -429,71 +522,132 @@ impl Library {
             .recursive(true)
             .mode(0o700)
             .create(parent)?;
+        let tag = format!(".{}-", name.to_string_lossy());
+        sweep(parent, &tag);
         static NO: AtomicU64 = AtomicU64::new(0);
         let no = NO.fetch_add(1, Ordering::Relaxed);
-        let tag = format!(".{}-{}-{no}", name.to_string_lossy(), std::process::id());
-        let (fresh, old) = (
-            parent.join(format!("{tag}.new")),
-            parent.join(format!("{tag}.old")),
-        );
+        let fresh = parent.join(format!("{tag}{}-{no}.new", std::process::id()));
         remove_all(&fresh);
         if let Err(error) = self.write_to(&fresh) {
             remove_all(&fresh);
             return Err(error);
         }
-        match std::fs::rename(root, &old) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => {
-                remove_all(&fresh);
-                return Err(error);
+        let swapped = match rustix::fs::renameat_with(
+            rustix::fs::CWD,
+            &fresh,
+            rustix::fs::CWD,
+            root,
+            rustix::fs::RenameFlags::EXCHANGE,
+        ) {
+            Ok(()) => Ok(()),
+            // Nothing there yet to swap with.
+            Err(Errno::NOENT) => std::fs::rename(&fresh, root),
+            // A file system that can't swap: moved aside, then replaced.
+            Err(Errno::INVAL | Errno::NOSYS) => {
+                let old = parent.join(format!("{tag}{}-{no}.old", std::process::id()));
+                std::fs::rename(root, &old).and_then(|()| {
+                    let renamed = std::fs::rename(&fresh, root);
+                    remove_all(&old);
+                    renamed
+                })
             }
-        }
-        let swapped = std::fs::rename(&fresh, root);
-        remove_all(&old);
-        if swapped.is_err() {
-            remove_all(&fresh);
-        }
+            Err(error) => Err(error.into()),
+        };
+        // What was there, swapped out, or what couldn't be swapped in.
+        remove_all(&fresh);
         swapped
     }
 
-    /// Writes the embedded skills that may be into the new `folder`, then
-    /// makes it all read-only.
+    /// Writes the embedded skills that may be into the new `folder`, each
+    /// on its own, then makes its folders everyone's to read.
     fn write_to(&self, folder: &Path) -> io::Result<()> {
         std::fs::DirBuilder::new().mode(0o700).create(folder)?;
         let mut written = HashSet::new();
         for skill in self.embedded() {
-            // The first of a name is the one listed.
-            if !skill.writable() || !written.insert(skill.name.as_str()) {
+            // The first of a name is the one listed, written or not.
+            if !written.insert(skill.name.as_str()) || !skill.writable() {
                 continue;
             }
-            for (path, bytes) in &skill.files {
-                let path = folder.join(&skill.name).join(path);
-                if let Some(parent) = path.parent() {
-                    std::fs::DirBuilder::new()
-                        .recursive(true)
-                        .mode(0o700)
-                        .create(parent)?;
-                }
-                std::fs::OpenOptions::new()
-                    .write(true)
-                    .create(true)
-                    .truncate(true)
-                    .mode(0o600)
-                    .open(&path)?
-                    .write_all(bytes)?;
-                // A script stays runnable, as a skill's instructions run
-                // it by its path.
-                let mode = if bytes.starts_with(b"#!") {
-                    0o555
-                } else {
-                    0o444
-                };
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))?;
+            let at = folder.join(&skill.name);
+            if let Err(error) = write_skill(&at, skill) {
+                log::warn!(target: "caf", "the app's skill {} couldn't be written to {}: {error}", skill.name, at.display());
+                remove_all(&at);
             }
         }
         open_folders(folder)
     }
+}
+
+/// Writes `skill`'s files to `folder`, each read-only, and runnable too if
+/// it's a script.
+fn write_skill(folder: &Path, skill: &EmbeddedSkill) -> io::Result<()> {
+    for (path, bytes) in &skill.files {
+        let path = folder.join(path);
+        if let Some(parent) = path.parent() {
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(parent)?;
+        }
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)?
+            .write_all(bytes)?;
+        // A script stays runnable, as a skill's instructions run it by its
+        // path.
+        let mode = if bytes.starts_with(b"#!") {
+            0o555
+        } else {
+            0o444
+        };
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
+/// Removes the folders in `parent` named `tag`, a process's number, a
+/// number and `.new` or `.old`, left by a writer of embedded skills whose
+/// process has gone.
+fn sweep(parent: &Path, tag: &str) {
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(rest) = (name.to_str()).and_then(|name| name.strip_prefix(tag)) else {
+            continue;
+        };
+        let Some(rest) = (rest.strip_suffix(".new")).or_else(|| rest.strip_suffix(".old")) else {
+            continue;
+        };
+        let Some((process, no)) = rest.split_once('-') else {
+            continue;
+        };
+        let (Ok(process), true) = (process.parse::<i32>(), no.parse::<u64>().is_ok()) else {
+            continue;
+        };
+        if process == i32::try_from(std::process::id()).unwrap_or(0) {
+            continue;
+        }
+        let gone = rustix::process::Pid::from_raw(process)
+            .is_some_and(|pid| rustix::process::test_kill_process(pid) == Err(Errno::SRCH));
+        if gone {
+            remove_all(&entry.path());
+        }
+    }
+}
+
+/// A new folder, only the user's, in the temporary folder, named at
+/// random: never one that's there already.
+fn scratch_folder() -> io::Result<PathBuf> {
+    let mut random = [0; 12];
+    File::open("/dev/urandom")?.read_exact(&mut random)?;
+    let name: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    let folder = std::env::temp_dir().join(format!("caf-skills-{name}"));
+    std::fs::DirBuilder::new().mode(0o700).create(&folder)?;
+    Ok(folder)
 }
 
 /// Where the user's own skills are in their home folder, and a project's
@@ -522,6 +676,12 @@ fn project_folders(cwd: &Path) -> Vec<PathBuf> {
     vec![cwd.to_owned()]
 }
 
+/// The most entries read from one folder of skills, before they're sorted
+/// by name: past it, the rest are left unread, and which are read depends
+/// on the order the disk lists them in. Four times the folders that may
+/// be looked in, so files and dot folders among them rarely matter.
+const MOST_ENTRIES: usize = 4 * MOST_SKILL_FOLDERS;
+
 /// A read of a chat's skills, under way.
 struct Walk<'a> {
     choice: &'a SkillChoice,
@@ -532,6 +692,11 @@ struct Walk<'a> {
     folders: usize,
     /// How many skills were taken from the project.
     project: usize,
+    /// When to stop looking in folders, if ever.
+    by: Option<Instant>,
+    /// Whether anything was left unread, past a limit or the deadline: if
+    /// so, a skill the chat chose that wasn't found may be there yet.
+    cut: bool,
 }
 
 /// What kind of folder of skills is being read.
@@ -558,6 +723,22 @@ impl Walk<'_> {
         }
     }
 
+    /// Whether every skill the chat chose by name is found, so nothing
+    /// more need be looked at.
+    fn found_all(&self) -> bool {
+        match self.choice {
+            SkillChoice::Only(names) => names.iter().all(|name| self.names.contains(name)),
+            _ => false,
+        }
+    }
+
+    /// Whether it's past its deadline: if so, nothing more is read.
+    fn late(&mut self) -> bool {
+        let late = self.by.is_some_and(|by| Instant::now() >= by);
+        self.cut |= late;
+        late
+    }
+
     fn take(&mut self, info: SkillInfo, at: Option<At>) {
         self.names.insert(info.name.clone());
         self.skills.push(Found { info, at });
@@ -581,85 +762,142 @@ impl Walk<'_> {
         self.take(info, Some(at));
     }
 
-    /// Takes the skills in the project's `folder`'s `.agents/skills`, if
-    /// both it and `.agents` are real folders, and the user's own.
-    fn project(&mut self, folder: &Path) {
-        let agents = folder.join(".agents");
-        let skills = agents.join("skills");
-        let private = [&agents, &skills].iter().all(|path| {
-            std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir() && owned(&meta))
-        });
-        if private {
-            self.folder(&skills, Kind::Project);
+    /// Takes the skills in `folder`, of `kind`: one of the app's, or the
+    /// user's own.
+    fn folder(&mut self, folder: &Path, kind: Kind) {
+        match open_folder(folder) {
+            Ok(opened) => self.entries(&opened, folder, kind, None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                log::warn!(target: "caf", "the skills in {} couldn't be read: {error}", folder.display());
+            }
         }
     }
 
-    /// Takes the skills in `folder`, of `kind`, in order of their names.
-    fn folder(&mut self, folder: &Path, kind: Kind) {
-        let entries = match std::fs::read_dir(folder) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+    /// Takes the skills in the project's `folder`'s `.agents/skills`, if
+    /// both it and `.agents` are folders of their own, not links, and the
+    /// user's own: each opened from the one before, so none can be
+    /// swapped for a link on the way.
+    fn project(&mut self, folder: &Path) {
+        let Ok(top) = open_folder(folder) else {
+            return;
+        };
+        let Ok(agents) = warily(&top, OsStr::new(".agents")) else {
+            return;
+        };
+        let Ok(skills) = warily(&agents, OsStr::new("skills")) else {
+            return;
+        };
+        self.entries(
+            &skills,
+            &folder.join(AGENTS_SKILLS),
+            Kind::Project,
+            Some(folder),
+        );
+    }
+
+    /// Takes the skills in the folder `opened`, which is `folder`, of
+    /// `kind`, in order of their names; for a project's, `top` is the
+    /// project's folder it's in.
+    fn entries(&mut self, opened: &OwnedFd, folder: &Path, kind: Kind, top: Option<&Path>) {
+        let listed = match Dir::read_from(opened) {
+            Ok(listed) => listed,
             Err(error) => {
-                log::warn!(target: "caf", "the skills in {} couldn't be read: {error}", folder.display());
+                log::warn!(target: "caf", "the skills in {} couldn't be read: {}", folder.display(), io::Error::from(error));
                 return;
             }
         };
-        let mut entries: Vec<_> = entries
-            .filter_map(|entry| {
-                let entry = entry.ok()?;
-                Some((entry.file_name(), entry.file_type().ok()?))
-            })
-            .collect();
+        let mut entries = Vec::new();
+        for entry in listed {
+            let Ok(entry) = entry else {
+                break;
+            };
+            let name = entry.file_name().to_bytes();
+            // Dot folders are for whatever keeps the folder, not skills.
+            if name.starts_with(b".") {
+                continue;
+            }
+            if entries.len() == MOST_ENTRIES {
+                log::warn!(target: "caf", "the skills in {} are too many: only {MOST_ENTRIES} of what's in it are read", folder.display());
+                self.cut = true;
+                break;
+            }
+            entries.push((OsStr::from_bytes(name).to_owned(), entry.file_type()));
+        }
         entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         let project = kind == Kind::Project;
         for (name, file_type) in entries {
             let full = self.skills.len() >= MOST_SKILLS
-                || (project && self.project >= MOST_PROJECT_SKILLS);
-            if self.folders == 0 || full {
+                || (project && self.project >= MOST_PROJECT_SKILLS)
+                || self.folders == 0;
+            if full || self.late() {
+                self.cut = true;
                 return;
             }
-            // Dot folders are for whatever keeps the folder, not skills.
-            if name.as_encoded_bytes().starts_with(b".") {
+            if self.found_all() {
+                return;
+            }
+            // Only folders are skills; and a project's links are never
+            // followed.
+            let skip = match file_type {
+                FileType::Directory | FileType::Unknown => false,
+                FileType::Symlink => project,
+                _ => true,
+            };
+            if skip {
                 continue;
             }
-            let path = folder.join(&name);
-            // A project's links are never followed.
-            let linked = || !project && path.metadata().is_ok_and(|meta| meta.is_dir());
-            if !(file_type.is_dir() || file_type.is_symlink() && linked()) {
+            let opened = match project {
+                true => warily(opened, &name),
+                false => (openat(opened, &name, FOLDER, Mode::empty())).map_err(Wary::from),
+            };
+            if matches!(opened, Err(Wary::Absent | Wary::NotAFolder)) {
                 continue;
             }
             self.folders -= 1;
-            let name = name.to_string_lossy().into_owned();
-            if !self.wants(&name) {
+            let shown = name.to_string_lossy().into_owned();
+            if !self.wants(&shown) {
                 continue;
             }
+            let path = folder.join(&name);
             let source = match kind {
                 Kind::Folder => SkillSource::Folder(path.clone()),
                 Kind::Personal => SkillSource::Personal(path.clone()),
                 Kind::Project => SkillSource::Project(path.clone()),
             };
-            let info = match read_skill_md(&path, project) {
-                Ok(text) => check(&text, &name).info(&name, source),
+            let read = match opened {
+                Ok(skill) => read_skill_md(&skill, project),
+                Err(Wary::Theirs) => Err(Unread::Problem(theirs())),
+                Err(Wary::Failed(error)) => Err(Unread::Problem(unreadable(&error))),
+                Err(Wary::Absent | Wary::NotAFolder) => continue,
+            };
+            let info = match read {
+                Ok(text) => check(&text, &shown).info(&shown, source),
                 Err(Unread::Absent) => continue,
                 Err(Unread::Problem(problem)) => {
-                    SkillInfo::new(&name, "", source).with_problem(problem)
+                    SkillInfo::new(&shown, "", source).with_problem(problem)
                 }
             };
             if project {
                 self.project += 1;
             }
-            let at = At::Disk {
-                folder: path,
-                project,
+            let at = match top {
+                Some(top) => At::Project {
+                    top: top.to_owned(),
+                    name,
+                    folder: path,
+                },
+                None => At::Disk { folder: path },
             };
             self.take(info, Some(at));
         }
     }
 
-    /// The catalogue: what was taken, then, of those the chat chose by
-    /// name, each found nowhere, as missing.
+    /// The catalogue: what was taken, then, if nothing was left unread,
+    /// each skill the chat chose by name that was found nowhere, as
+    /// missing.
     fn done(mut self) -> Catalogue {
-        if let SkillChoice::Only(names) = self.choice {
+        if let (SkillChoice::Only(names), false) = (self.choice, self.cut) {
             for name in names {
                 if !self.names.contains(name) {
                     let info = SkillInfo::new(name, "", SkillSource::Nowhere)
@@ -674,6 +912,49 @@ impl Walk<'_> {
     }
 }
 
+/// How a folder is opened: for reading what's in it, and never kept by a
+/// program run.
+const FOLDER: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::CLOEXEC);
+
+/// Opens the folder at `path`, links and all.
+fn open_folder(path: &Path) -> io::Result<OwnedFd> {
+    openat(CWD, path, FOLDER, Mode::empty()).map_err(io::Error::from)
+}
+
+/// Why a folder of a project's wasn't opened.
+enum Wary {
+    /// It isn't there.
+    Absent,
+    /// It isn't a folder of its own: a link, or a file.
+    NotAFolder,
+    /// It's someone else's.
+    Theirs,
+    /// Opening it failed.
+    Failed(io::Error),
+}
+
+impl From<Errno> for Wary {
+    fn from(error: Errno) -> Self {
+        match error {
+            Errno::NOENT => Self::Absent,
+            Errno::LOOP | Errno::NOTDIR => Self::NotAFolder,
+            error => Self::Failed(error.into()),
+        }
+    }
+}
+
+/// Opens the folder `name` in the folder `opened`, as a project's is
+/// opened: never through a link, and only if it's the user's own.
+fn warily(opened: &OwnedFd, name: &OsStr) -> Result<OwnedFd, Wary> {
+    let folder = openat(opened, name, FOLDER | OFlags::NOFOLLOW, Mode::empty())?;
+    if fstat(&folder)?.st_uid != user() {
+        return Err(Wary::Theirs);
+    }
+    Ok(folder)
+}
+
 /// Why a `SKILL.md` wasn't read.
 enum Unread {
     /// There's none.
@@ -682,57 +963,76 @@ enum Unread {
     Problem(SkillProblem),
 }
 
-/// Reads the `SKILL.md` in `folder`, warily if it's the `project`'s:
-/// never through a link, and only if it and its folder are the user's
-/// own.
-fn read_skill_md(folder: &Path, project: bool) -> Result<String, Unread> {
-    let unreadable = |why: String| Unread::Problem(SkillProblem::Unreadable(why));
-    let theirs = || unreadable("it belongs to another user".to_owned());
+/// Why something couldn't be read, from the error that said so.
+fn unreadable(error: &io::Error) -> SkillProblem {
+    SkillProblem::Unreadable(error.to_string())
+}
+
+/// Why something someone else owns isn't read.
+fn theirs() -> SkillProblem {
+    SkillProblem::Unreadable("it belongs to another user".to_owned())
+}
+
+/// Reads the `SKILL.md` in the skill's folder `opened`, warily if it's a
+/// `project`'s: never through a link, and only if it's the user's own.
+/// Something other than a file in its place, such as a pipe, is refused
+/// without waiting on it.
+fn read_skill_md(opened: &OwnedFd, project: bool) -> Result<String, Unread> {
+    let mut flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
     if project {
-        match std::fs::symlink_metadata(folder) {
-            Ok(meta) if meta.is_dir() && owned(&meta) => {}
-            Ok(meta) if meta.is_dir() => return Err(theirs()),
-            Ok(_) => return Err(unreadable("its folder is a link".to_owned())),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(Unread::Absent),
-            Err(error) => return Err(unreadable(error.to_string())),
-        }
+        flags |= OFlags::NOFOLLOW;
     }
-    // Something other than a file in its place, such as a pipe, mustn't
-    // hold up the open.
-    let mut flags = libc::O_NONBLOCK;
-    if project {
-        flags |= libc::O_NOFOLLOW;
-    }
-    let opened = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(flags)
-        .open(folder.join(SKILL_MD));
-    let file = match opened {
+    let file = match openat(opened, SKILL_MD, flags, Mode::empty()) {
         Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(Unread::Absent),
-        Err(error) if project && error.raw_os_error() == Some(libc::ELOOP) => {
-            return Err(unreadable(
+        Err(Errno::NOENT) => return Err(Unread::Absent),
+        Err(Errno::LOOP) if project => {
+            return Err(Unread::Problem(SkillProblem::Unreadable(
                 "it's a link, which a project's skill can't have".to_owned(),
-            ));
+            )));
         }
-        Err(error) => return Err(unreadable(error.to_string())),
+        Err(error) => return Err(Unread::Problem(unreadable(&error.into()))),
     };
-    let meta = file
-        .metadata()
-        .map_err(|error| unreadable(error.to_string()))?;
-    if !meta.is_file() {
-        return Err(unreadable("it isn't a file".to_owned()));
+    let stat = fstat(&file).map_err(|error| Unread::Problem(unreadable(&error.into())))?;
+    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+        return Err(Unread::Problem(SkillProblem::Unreadable(
+            "it isn't a file".to_owned(),
+        )));
     }
-    if project && !owned(&meta) {
-        return Err(theirs());
+    if project && stat.st_uid != user() {
+        return Err(Unread::Problem(theirs()));
     }
     let mut bytes = Vec::new();
     let most = MOST_SKILL_FILE as u64;
-    (file.take(most + 1).read_to_end(&mut bytes)).map_err(|error| unreadable(error.to_string()))?;
+    (File::from(file).take(most + 1).read_to_end(&mut bytes))
+        .map_err(|error| Unread::Problem(unreadable(&error)))?;
     if bytes.len() > MOST_SKILL_FILE {
         return Err(Unread::Problem(SkillProblem::TooBig));
     }
     String::from_utf8(bytes).map_err(|_| Unread::Problem(not_text()))
+}
+
+/// The user whose folders a project's skills must be in: this process's.
+fn user() -> u32 {
+    #[cfg(test)]
+    if let Some(user) = SOMEONE_ELSE.with(std::cell::Cell::get) {
+        return user;
+    }
+    rustix::process::geteuid().as_raw()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Who [`user`] is, for a test reading as someone else.
+    static SOMEONE_ELSE: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Does `work` on this thread as if this process were another user's.
+#[cfg(test)]
+fn as_someone_else<T>(work: impl FnOnce() -> T) -> T {
+    SOMEONE_ELSE.set(Some(rustix::process::geteuid().as_raw().wrapping_add(1)));
+    let done = work();
+    SOMEONE_ELSE.set(None);
+    done
 }
 
 /// What a `SKILL.md` says, checked.
@@ -774,6 +1074,9 @@ const UNSUPPORTED: [&str; 10] = [
     "paths",
 ];
 
+/// The most a `SKILL.md`'s frontmatter may be, in bytes.
+const MOST_FRONTMATTER: usize = 8 << 10;
+
 /// Checks `text`, the `SKILL.md` in the folder named `folder`: what it
 /// says, and the first thing found wrong with it, if anything is.
 fn check(text: &str, folder: &str) -> Checked {
@@ -794,6 +1097,14 @@ fn check(text: &str, folder: &str) -> Checked {
     };
     let body = body.replace("\r\n", "\n");
     checked.body = body.trim_start_matches('\n').trim_end().to_owned();
+    // Read only so much YAML, so reading it can't take long.
+    if front.len() > MOST_FRONTMATTER {
+        checked.problem = Some(SkillProblem::BadFrontmatter(format!(
+            "its frontmatter is longer than {} KiB",
+            MOST_FRONTMATTER >> 10
+        )));
+        return checked;
+    }
     checked.problem = frontmatter(front, folder, &mut checked)
         .err()
         .or_else(|| body_problem(&checked.body));
@@ -804,14 +1115,20 @@ fn check(text: &str, folder: &str) -> Checked {
 /// `folder` into `checked`, or says what's wrong with it.
 fn frontmatter(front: &str, folder: &str, checked: &mut Checked) -> Result<(), SkillProblem> {
     let bad = |why: String| SkillProblem::BadFrontmatter(why);
-    let fields = match serde_yaml_ng::from_str(front).map_err(|error| bad(error.to_string()))? {
+    let mut read: Value = serde_yaml_ng::from_str(front).map_err(|error| bad(error.to_string()))?;
+    // Fields merged in with `<<` are its fields as much as any other.
+    read.apply_merge().map_err(|error| bad(error.to_string()))?;
+    let fields = match read {
         Value::Mapping(fields) => fields,
         Value::Null => serde_yaml_ng::Mapping::new(),
         _ => return Err(bad("it isn't a set of fields".to_owned())),
     };
+    // A plain number or flag where text goes is its text, as written.
     let text = |field: &str| match fields.get(field) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(text)) => Ok(Some(text.trim().to_owned())),
+        Some(Value::Number(number)) => Ok(Some(number.to_string())),
+        Some(Value::Bool(flag)) => Ok(Some(flag.to_string())),
         Some(_) => Err(bad(format!("`{field}` must be text"))),
     };
     let flag = |field: &str, default| match fields.get(field) {
@@ -823,10 +1140,10 @@ fn frontmatter(front: &str, folder: &str, checked: &mut Checked) -> Result<(), S
     checked.argument_hint = text("argument-hint")?.filter(|hint| !hint.is_empty());
     checked.user_invocable = flag("user-invocable", true)?;
     checked.model_invocable = !flag("disable-model-invocation", false)?;
-    let Some(Value::String(name)) = fields.get("name") else {
+    let Ok(Some(name)) = text("name") else {
         return Err(SkillProblem::BadName);
     };
-    if !is_a_name(name) {
+    if !is_a_name(&name) {
         return Err(SkillProblem::BadName);
     }
     if name != folder {
@@ -879,29 +1196,92 @@ fn split(text: &str) -> Result<(&str, &str), &'static str> {
 }
 
 /// What's wrong with a skill's `body`, if anything: shell lines, which
-/// CAF never runs, or arguments taken by number, which it doesn't split.
-/// What's in a fenced block of code is only an example.
+/// CAF never runs, or arguments taken by number (`$ARGUMENTS[0]`), which
+/// it doesn't split. What's in a block of code, fenced or indented, as
+/// CommonMark reads them, is only an example, so it's passed over. A bare
+/// `$1` is left as it is: CAF never puts anything in its place, so it's
+/// only text, such as a price.
 fn body_problem(body: &str) -> Option<SkillProblem> {
-    let mut fenced = false;
+    // The fence the block of code it's in began with, if it's in one: its
+    // character, and how many.
+    let mut fence: Option<(char, usize)> = None;
+    // Whether the line before went on a paragraph, which an indented line
+    // goes on rather than starting a block of code.
+    let mut paragraph = false;
     let mut numbered = false;
     for line in body.lines() {
-        let start = line.trim_start();
-        if start.starts_with("```") || start.starts_with("~~~") {
-            if !fenced && start.starts_with("```!") {
+        let (indent, rest) = indented(line);
+        if let Some((mark, most)) = fence {
+            if indent < 4 && closes(rest, mark, most) {
+                fence = None;
+            }
+            continue;
+        }
+        if rest.is_empty() {
+            paragraph = false;
+            continue;
+        }
+        if indent >= 4 && !paragraph {
+            continue;
+        }
+        if indent < 4
+            && let Some((mark, most, info)) = opens(rest)
+        {
+            if mark == '`' && info.starts_with('!') {
                 return Some(SkillProblem::ShellLines);
             }
-            fenced = !fenced;
+            fence = Some((mark, most));
+            paragraph = false;
             continue;
         }
-        if fenced {
-            continue;
-        }
+        // A heading is a line of its own.
+        paragraph = !heading(rest);
         if runs_a_command(line) {
             return Some(SkillProblem::ShellLines);
         }
         numbered |= by_number(line);
     }
     numbered.then_some(SkillProblem::NumberedArguments)
+}
+
+/// How far in `line` begins, in columns, a tab taking it to the next
+/// multiple of four, and what follows.
+fn indented(line: &str) -> (usize, &str) {
+    let mut columns = 0;
+    for (at, character) in line.char_indices() {
+        match character {
+            ' ' => columns += 1,
+            '\t' => columns += 4 - columns % 4,
+            _ => return (columns, &line[at..]),
+        }
+    }
+    (columns, "")
+}
+
+/// The fence `line` opens a block of code with, if it does: its
+/// character, how many, and what follows.
+fn opens(line: &str) -> Option<(char, usize, &str)> {
+    let mark = line
+        .chars()
+        .next()
+        .filter(|mark| matches!(mark, '`' | '~'))?;
+    let most = line.chars().take_while(|each| *each == mark).count();
+    let info = &line[most..];
+    // A backtick in what follows a fence of backticks makes it none.
+    (most >= 3 && !(mark == '`' && info.contains('`'))).then_some((mark, most, info))
+}
+
+/// Whether `line` closes a block of code opened by `most` of `mark`: at
+/// least as many of the same character, and nothing else but space.
+fn closes(line: &str, mark: char, most: usize) -> bool {
+    let run = line.chars().take_while(|each| *each == mark).count();
+    run >= most && line[run..].trim().is_empty()
+}
+
+/// Whether `line` is a heading: one to six `#`, then a space or nothing.
+fn heading(line: &str) -> bool {
+    let marks = line.chars().take_while(|each| *each == '#').count();
+    (1..=6).contains(&marks) && line[marks..].chars().next().is_none_or(|next| next == ' ')
 }
 
 /// Whether `line` has a shell command to run as it's loaded: `` !`cmd` ``
@@ -914,19 +1294,12 @@ fn runs_a_command(line: &str) -> bool {
     })
 }
 
-/// Whether `line` takes an argument by number: `$0`, or `$ARGUMENTS[0]`.
+/// Whether `line` takes an argument by number: `$ARGUMENTS[0]`.
 fn by_number(line: &str) -> bool {
-    line.match_indices('$').any(|(at, _)| {
-        let after = &line[at + 1..];
-        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
-        if digits > 0 {
-            let next = after[digits..].chars().next();
-            return !next.is_some_and(|next| next.is_alphanumeric() || next == '_');
-        }
-        after.strip_prefix("ARGUMENTS[").is_some_and(|rest| {
-            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-            digits > 0 && rest[digits..].starts_with(']')
-        })
+    line.match_indices("$ARGUMENTS[").any(|(at, found)| {
+        let rest = &line[at + found.len()..];
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        digits > 0 && rest[digits..].starts_with(']')
     })
 }
 
@@ -942,37 +1315,49 @@ impl Catalogue {
     }
 
     /// Loads the skill `name`, given `args`, for `by`: read again, from
-    /// where it was found, and nowhere else. A skill only the model may
-    /// use is no skill to the user. Blocks.
+    /// where it was found, and nowhere else, and judged as it is now,
+    /// which may not be as it was read: changed, broken, fixed or gone
+    /// since. A skill only the model may use is no skill to the user.
+    /// Blocks.
     pub(crate) fn load(&self, name: &str, args: &str, by: By) -> SkillLoad {
         let Some(found) = self.skills.iter().find(|found| found.info.name == name) else {
             return SkillLoad::Unknown {
                 suggestion: self.suggestion(name, by),
             };
         };
-        if let Some(refused) = refused_to(by, found.info.user_invocable, found.info.model_invocable)
-        {
-            return refused;
-        }
-        if let Some(problem) = &found.info.problem {
-            return SkillLoad::Unusable(problem.clone());
-        }
         let (text, folder) = match &found.at {
-            None => return SkillLoad::Unusable(SkillProblem::Missing),
-            Some(At::Disk { folder, project }) => match read_skill_md(folder, *project) {
-                Ok(text) => (Cow::Owned(text), folder),
-                Err(Unread::Absent) => return SkillLoad::Gone,
-                Err(Unread::Problem(SkillProblem::Unreadable(why))) => {
-                    return SkillLoad::Failed(why);
+            None => {
+                let problem = found.info.problem.clone();
+                return SkillLoad::Unusable(problem.unwrap_or(SkillProblem::Missing));
+            }
+            Some(At::Disk { folder }) => {
+                let opened = match open_folder(folder) {
+                    Ok(opened) => opened,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        return SkillLoad::Gone;
+                    }
+                    Err(error) => return SkillLoad::Failed(error.to_string()),
+                };
+                match fresh(read_skill_md(&opened, false)) {
+                    Ok(text) => (Cow::Owned(text), folder),
+                    Err(load) => return load,
                 }
-                Err(Unread::Problem(problem)) => return SkillLoad::Unusable(problem),
-            },
+            }
+            Some(At::Project { top, name, folder }) => {
+                let opened = match reopen(top, name) {
+                    Ok(opened) => opened,
+                    Err(load) => return load,
+                };
+                match fresh(read_skill_md(&opened, true)) {
+                    Ok(text) => (Cow::Owned(text), folder),
+                    Err(load) => return load,
+                }
+            }
             Some(At::Embedded { skill, folder }) => match skill.skill_md() {
                 Ok(text) => (Cow::Borrowed(text), folder),
                 Err(problem) => return SkillLoad::Unusable(problem),
             },
         };
-        // As it is now, which may not be as it was read.
         let checked = check(&text, name);
         if let Some(refused) = refused_to(by, checked.user_invocable, checked.model_invocable) {
             return refused;
@@ -999,6 +1384,44 @@ impl Catalogue {
             .min_by_key(|(distance, _)| *distance)
             .map(|(_, name)| name.clone())
     }
+}
+
+/// A `SKILL.md` read again to load it, or what that came to if it wasn't.
+fn fresh(read: Result<String, Unread>) -> Result<String, SkillLoad> {
+    read.map_err(|unread| match unread {
+        Unread::Absent => SkillLoad::Gone,
+        Unread::Problem(SkillProblem::Unreadable(why)) => SkillLoad::Failed(why),
+        Unread::Problem(problem) => SkillLoad::Unusable(problem),
+    })
+}
+
+/// Opens the folder of a project's skill `name` again, from the project's
+/// folder `top`, as it was read: `.agents`, `skills`, then its own, each
+/// from the one before, never through a link, and each the user's own.
+fn reopen(top: &Path, name: &OsStr) -> Result<OwnedFd, SkillLoad> {
+    let opened = match open_folder(top) {
+        Ok(opened) => opened,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(SkillLoad::Gone),
+        Err(error) => return Err(SkillLoad::Failed(error.to_string())),
+    };
+    let mut opened = opened;
+    let mut shown = PathBuf::new();
+    for part in [OsStr::new(".agents"), OsStr::new("skills"), name] {
+        shown.push(part);
+        opened = warily(&opened, part).map_err(|wary| match wary {
+            Wary::Absent => SkillLoad::Gone,
+            Wary::NotAFolder => SkillLoad::Failed(format!(
+                "its project's {} isn't a folder of its own",
+                shown.display()
+            )),
+            Wary::Theirs => SkillLoad::Failed(format!(
+                "its project's {} belongs to another user",
+                shown.display()
+            )),
+            Wary::Failed(error) => SkillLoad::Failed(error.to_string()),
+        })?;
+    }
+    Ok(opened)
 }
 
 /// What a skill `by` may not use comes to: one only the user may use is
@@ -1090,11 +1513,6 @@ pub(crate) fn refusal(name: &str, load: &SkillLoad) -> Option<String> {
         SkillLoad::Failed(why) => format!("The {name} skill couldn't be read: {why}."),
         _ => format!("The {name} skill couldn't be loaded."),
     })
-}
-
-/// Whether `meta` is the user's own.
-fn owned(meta: &Metadata) -> bool {
-    meta.uid() == rustix::process::geteuid().as_raw()
 }
 
 /// Makes `folder`, and every folder in it, the user's to change and

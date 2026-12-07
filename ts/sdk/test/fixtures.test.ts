@@ -54,6 +54,7 @@ function named(chat: DeepReadonly<Chat>, change: Change): { turn?: number; item?
   switch (change.type) {
     case "TurnLife":
     case "TurnModel":
+    case "TurnSkill":
     case "TurnSpent":
     case "ItemAdded":
       return { turn: change.value.turn };
@@ -78,6 +79,7 @@ function expectShared(before: DeepReadonly<Chat>, after: DeepReadonly<Chat>, cha
       "TurnInserted",
       "TurnLife",
       "TurnModel",
+      "TurnSkill",
       "TurnSpent",
       "ItemAdded",
       "Appended",

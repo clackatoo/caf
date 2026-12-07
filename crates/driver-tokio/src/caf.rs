@@ -686,7 +686,11 @@ impl<A: AppItem, D: AppData> Caf<A, D> {
             true => serving,
             false => serving.map(Serving::with_skills),
         };
-        tools.with_skills(std::mem::take(&mut config.skills), &config.host.name);
+        tools.with_skills(
+            std::mem::take(&mut config.skills),
+            &config.host.name,
+            config.host.timers.skills_read,
+        );
         let skills = tools.library();
         let recorder = (config.record.as_ref())
             .and_then(|path| Recorder::start(path, &config.host, &config.agents));
@@ -1414,6 +1418,17 @@ impl ChatsWatch {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ChatsSkills(HashMap<ChatId, (u64, Arc<[SkillInfo]>)>);
 
+impl ChatsSkills {
+    /// The chats whose skills viewers were told aren't what the core has
+    /// `now`: as it gave up waiting for a read, and has none.
+    fn given_up<'a>(&self, now: impl Fn(ChatId) -> Option<&'a [SkillInfo]>) -> Vec<ChatId> {
+        (self.0.iter())
+            .filter(|(chat, (_, told))| now(**chat).is_some_and(|now| now != &told[..]))
+            .map(|(chat, _)| *chat)
+            .collect()
+    }
+}
+
 /// A watch on each loaded chat's skills, for a viewer: each chat's, each
 /// time they're read, even if they're as they were.
 pub(crate) struct SkillsWatch {
@@ -2029,7 +2044,14 @@ impl<A: AppItem, D: AppData> Task<A, D> {
                         self.tell_skills(chat);
                     }
                 }
-                () = self.timers.woken() => self.give(Event::Woken),
+                () = self.timers.woken() => {
+                    self.give(Event::Woken);
+                    // Only as time passes does the core give up on a read.
+                    let given_up = self.chats_skills.borrow().given_up(|chat| self.core.skills(chat));
+                    for chat in given_up {
+                        self.tell_skills(chat);
+                    }
+                }
                 Some(decided) = self.deciding.join_next_with_id() => self.decided(decided),
             }
         }
@@ -2626,9 +2648,9 @@ impl<A: AppItem, D: AppData> Task<A, D> {
         });
     }
 
-    /// Tells the [`SkillsWatch`]es `chat`'s skills, which were just read:
-    /// as the core keeps them, so a read it ignored, as it came late, is
-    /// given as the skills it has.
+    /// Tells the [`SkillsWatch`]es `chat`'s skills, which were just read,
+    /// or given up on: as the core keeps them, so a read it ignored, as it
+    /// came late, is given as the skills it has.
     fn tell_skills(&mut self, chat: ChatId) {
         let Some(skills) = self.core.skills(chat) else {
             return;
@@ -3591,5 +3613,25 @@ mod tests {
         );
         drop(read);
         assert!(watch.next().await.is_none());
+    }
+
+    #[test]
+    fn chats_whose_skills_the_core_gave_up_on_are_told_again() {
+        let (read, _) = watch::channel(ChatsSkills::default());
+        read_as(&read, 1, 1, &["review"]);
+        read_as(&read, 2, 2, &["notes"]);
+        let notes = [SkillInfo::new(
+            "notes",
+            "x",
+            caf_core::skill::SkillSource::Embedded,
+        )];
+        let now = |chat: ChatId| match chat {
+            // Given up on: none.
+            chat if chat == ChatId::from_number(1) => Some(&[][..]),
+            // As told.
+            chat if chat == ChatId::from_number(2) => Some(&notes[..]),
+            _ => None,
+        };
+        assert_eq!(read.borrow().given_up(now), [ChatId::from_number(1)]);
     }
 }

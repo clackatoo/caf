@@ -4,8 +4,9 @@
 
 import { cleanup, fireEvent, screen } from '@testing-library/svelte'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { SkillInfo, ToolCall } from '@clackatoo/caf'
+import type { SkillInfo, SkillProblem, ToolCall } from '@clackatoo/caf'
 import { matching, offered, skillCommand, slashTyped, withSkill } from '../../src/chat/slash.ts'
+import { skillProblemText } from '../../src/chat/words.ts'
 import { chat, draw, item, turn } from './build.ts'
 
 afterEach(cleanup)
@@ -211,5 +212,24 @@ describe("the model's Skill call", () => {
     expect(row.querySelector('.icon')!.getAttribute('title')).toBe('Use a skill')
     expect(text(row.querySelector('.kind'))).toBe('Use a skill')
     expect(text(row.querySelector('.result'))).toContain('Base directory for this skill')
+  })
+})
+
+describe('why a skill can\'t be used', () => {
+  it("is said in the core's words (SkillProblem::words), as a sentence", () => {
+    const said: [SkillProblem, string][] = [
+      [{ type: 'BadName' }, "its name isn't one: 1 to 64 lowercase letters, digits and hyphens, with no hyphen first, last or twice in a row."],
+      [{ type: 'NameMismatch', value: { folder: 'reviews' } }, "its name isn't its folder's, `reviews`."],
+      [{ type: 'NoDescription' }, 'it has no description.'],
+      [{ type: 'DescriptionTooLong' }, 'its description is longer than 1024 characters.'],
+      [{ type: 'TooBig' }, "it's too big: a SKILL.md may be at most 64 KiB, and a skill built into the app 16 MiB."],
+      [{ type: 'Unsupported', value: 'allowed-tools' }, "it uses `allowed-tools`, which CAF doesn't support."],
+      [{ type: 'ShellLines' }, "it runs shell commands as it's loaded, which CAF doesn't support."],
+      [{ type: 'NumberedArguments' }, "it takes its arguments by number ($0, $ARGUMENTS[1]), which CAF doesn't support."],
+      [{ type: 'BadFrontmatter', value: 'mapping values are not allowed here' }, "its frontmatter can't be read: mapping values are not allowed here."],
+      [{ type: 'Unreadable', value: 'Permission denied (os error 13)' }, "its SKILL.md can't be read: Permission denied (os error 13)."],
+      [{ type: 'Missing' }, "it can't be found."],
+    ]
+    for (const [problem, words] of said) expect(skillProblemText(problem)).toBe(words)
   })
 })
