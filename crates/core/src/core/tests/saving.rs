@@ -1058,6 +1058,46 @@ fn a_restored_chat_has_the_apps_servers_then_cafs_and_none_named_caf() {
 }
 
 #[test]
+fn a_restored_chat_reads_its_skills_as_the_host_gives_them_again() {
+    use crate::event::Event;
+    use crate::skill::SkillChoice;
+    use crate::tool::Tools;
+    let mut script = Script::new(host());
+    script.event(Event::Serving(super::serving().with_skills()));
+    let restore = RestoreChat::new(CHAT, Shelf(SHELF.to_owned()))
+        .with_tools(Tools::none().with_skills(SkillChoice::only(["review"])))
+        .trusting_project();
+    script.restore(restore).0.expect("restoring");
+    let saved = saved(&mid_turn("claude"), Some("old"), 0);
+    script.storage(1000, StorageEvent::Loaded(Box::new(saved)));
+    // Its skills aren't read until its session opens: until then, a
+    // `/name` is just what was typed.
+    let out = script.send(CHAT, "/review").1;
+    let turns = script.chat(CHAT)["turns"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(
+        turns
+            .last()
+            .map(|turn| turn["starter"]["value"]["skill"].clone()),
+        Some(Value::Null)
+    );
+    let proc = with(&out, "start")[0]["start"].as_u64().expect("a process");
+    let init = sent(&out, "initialize")["id"].as_u64().expect("an id");
+    let out = script.answers(proc, init, &claude_init());
+    let read = with(&out, "tool");
+    assert_eq!(read.len(), 1, "{out:#?}");
+    assert_has(
+        &read[0]["tool"],
+        &json!({ "type": "ReadSkills", "value": {
+            "chat": CHAT, "cwd": "/work",
+            "choice": { "type": "Only", "value": ["review"] }, "trust_project": true,
+        } }),
+    );
+}
+
+#[test]
 fn restoring_a_loaded_chat_is_refused_as_loaded_whatever_its_tools() {
     use crate::tool::{CafTool, Tools};
     let mut script = Script::new(host());
