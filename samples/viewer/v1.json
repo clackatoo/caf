@@ -2822,6 +2822,40 @@
           {
             "no": 49,
             "change": {
+              "type": "TurnLife",
+              "value": {
+                "turn": 19,
+                "life": {
+                  "type": "Failed",
+                  "value": {
+                    "reason": {
+                      "type": "SkillUnavailable",
+                      "value": {
+                        "skill": "review",
+                        "why": {
+                          "type": "TooSlow",
+                          "value": {
+                            "ms": 3000
+                          }
+                        }
+                      }
+                    },
+                    "agent_said": "Try again at 5pm",
+                    "remedy": {
+                      "type": "NewChat"
+                    }
+                  }
+                },
+                "end": {
+                  "type": "At",
+                  "value": 1800000000900
+                }
+              }
+            }
+          },
+          {
+            "no": 50,
+            "change": {
               "type": "TurnSkill",
               "value": {
                 "turn": 30,
@@ -2830,7 +2864,7 @@
             }
           },
           {
-            "no": 50,
+            "no": 51,
             "change": {
               "type": "TurnModel",
               "value": {
@@ -2843,7 +2877,7 @@
             }
           },
           {
-            "no": 51,
+            "no": 52,
             "change": {
               "type": "ItemAdded",
               "value": {
@@ -2930,7 +2964,7 @@
             }
           },
           {
-            "no": 52,
+            "no": 53,
             "change": {
               "type": "Appended",
               "value": {
@@ -2940,7 +2974,7 @@
             }
           },
           {
-            "no": 53,
+            "no": 54,
             "change": {
               "type": "ToolChanged",
               "value": {
@@ -3016,7 +3050,7 @@
             }
           },
           {
-            "no": 54,
+            "no": 55,
             "change": {
               "type": "OutputChanged",
               "value": {
@@ -3031,7 +3065,7 @@
             }
           },
           {
-            "no": 55,
+            "no": 56,
             "change": {
               "type": "ItemEnded",
               "value": {
@@ -3044,7 +3078,7 @@
             }
           },
           {
-            "no": 56,
+            "no": 57,
             "change": {
               "type": "Usage",
               "value": {
@@ -3055,7 +3089,7 @@
             }
           },
           {
-            "no": 57,
+            "no": 58,
             "change": {
               "type": "QuestionAsked",
               "value": {
@@ -3086,14 +3120,14 @@
             }
           },
           {
-            "no": 58,
+            "no": 59,
             "change": {
               "type": "QuestionGone",
               "value": 26
             }
           },
           {
-            "no": 59,
+            "no": 60,
             "change": {
               "type": "TurnSpent",
               "value": {
@@ -3133,7 +3167,7 @@
             }
           },
           {
-            "no": 60,
+            "no": 61,
             "change": {
               "type": "Spend",
               "value": {

@@ -41,6 +41,7 @@
 //! catalogue is read again as its session opens.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -221,6 +222,13 @@ pub enum SkillProblem {
     /// It's nowhere: named by [`SkillChoice::Only`] and found in no
     /// source, or gone since it was listed.
     Missing,
+    /// Loading it, for the user's `/name`, took longer than CAF waited:
+    /// [`Timers::skills_read`](crate::host::Timers::skills_read), this many
+    /// milliseconds. It may load next time.
+    TooSlow {
+        /// How long CAF waited, in milliseconds.
+        ms: u64,
+    },
 }
 
 impl SkillProblem {
@@ -254,6 +262,11 @@ impl SkillProblem {
             Self::BadFrontmatter(why) => format!("its frontmatter can't be read: {why}"),
             Self::Unreadable(why) => format!("its SKILL.md can't be read: {why}"),
             Self::Missing => "it can't be found".to_owned(),
+            Self::TooSlow { ms } => {
+                // Whole seconds as such: "3 s", not "3.0 s".
+                let seconds = Duration::from_millis(*ms).as_secs_f64();
+                format!("it took longer than {seconds} s to load")
+            }
         }
     }
 }
@@ -470,6 +483,10 @@ mod tests {
                 "its SKILL.md can't be read: permission denied",
             ),
             (SkillProblem::Missing, "it can't be found"),
+            (
+                SkillProblem::TooSlow { ms: 1500 },
+                "it took longer than 1.5 s to load",
+            ),
         ];
         for (problem, starts) in cases {
             let words = problem.words();

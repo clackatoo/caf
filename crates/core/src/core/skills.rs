@@ -30,7 +30,7 @@ use super::state::{Loading, Open, SkillLoading, SkillsRead};
 use super::{Core, report};
 use crate::change::Change;
 use crate::chat::{
-    AppData, AppItem, Failure, FailureReason, Note, Part, Starter, TurnLife, UserMessage,
+    AppData, AppItem, Failure, FailureReason, Note, Part, Remedy, Starter, TurnLife, UserMessage,
 };
 use crate::directive::{Directive, Level, ToolDirective};
 use crate::event::SkillEvent;
@@ -82,18 +82,44 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         false
     }
 
-    /// `chat`'s session was asked for, with the skills read for it: they're
-    /// read again before it next opens.
-    pub(super) fn skills_used(&mut self, chat: ChatId) {
+    /// `chat`'s skills are to be read again before its session next opens:
+    /// it opened, with those read for it, or it stopped opening, and any
+    /// read under way is for nothing. Whatever was read is kept till then.
+    pub(super) fn skills_due(&mut self, chat: ChatId) {
         if let Some(run) = self.runs.get_mut(&chat) {
             run.skills.read = SkillsRead::Due;
         }
     }
 
+    /// Warns if `choice` names skills for a chat, but the app gave no
+    /// places to find any: none will be found.
+    pub(super) fn warn_no_skills(
+        &self,
+        chat: ChatId,
+        choice: &SkillChoice,
+        out: &mut Vec<Directive<A, D>>,
+    ) {
+        let reads = self.serving.as_ref().is_some_and(|serving| serving.skills);
+        if !reads && matches!(choice, SkillChoice::Only(_)) {
+            report(
+                out,
+                Level::Warn,
+                format!(
+                    "chat {} chose skills by name, but the app gave no places to find skills: it has none",
+                    chat.0
+                ),
+            );
+        }
+    }
+
     /// The listing of `chat`'s skills for its system prompt, if any is
-    /// listed.
+    /// listed: only if it's served Skill, to use them with.
     pub(super) fn skills_listing(&self, chat: ChatId) -> Option<String> {
-        listing(&self.runs.get(&chat)?.skills.known)
+        let run = self.runs.get(&chat)?;
+        if !run.caf_tools.contains(&CafTool::Skill) {
+            return None;
+        }
+        listing(&run.skills.known)
     }
 
     /// The tools driver reported what came of reading `chat`'s skills, or
@@ -126,11 +152,17 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         skills: Result<Vec<SkillInfo>, String>,
         out: &mut Vec<Directive<A, D>>,
     ) {
-        let waited = self.runs.get(&chat).is_some_and(|run| {
-            run.open == Open::Wanted
-                && matches!(run.skills.read, SkillsRead::Asked { request: asked, .. } if asked == request)
-        });
-        if !waited {
+        let Some(run) = self.runs.get_mut(&chat) else {
+            return;
+        };
+        let asked =
+            matches!(run.skills.read, SkillsRead::Asked { request: asked, .. } if asked == request);
+        // The read the chat asked for, but it stopped opening since: it's
+        // read again as it next opens.
+        if asked && run.open != Open::Wanted {
+            run.skills.read = SkillsRead::Due;
+        }
+        if !asked || run.open != Open::Wanted {
             return report(
                 out,
                 Level::Debug,
@@ -224,8 +256,8 @@ impl<A: AppItem, D: AppData> Core<A, D> {
                         run.mcp_sent.0.push(server);
                     }
                 }
-                // Checked as the chat was opened, with the relay it has
-                // now: never.
+                // The relay's command can't be sent as it is: as a chat with
+                // no tools never sends it, nothing checked it before.
                 _ => {
                     if let Some(run) = self.runs.get_mut(&chat) {
                         run.caf_tools.retain(|tool| *tool != CafTool::Skill);
@@ -254,12 +286,13 @@ impl<A: AppItem, D: AppData> Core<A, D> {
 
     /// The skill `message` runs, by name, if it begins with `/name` for
     /// one of `chat`'s skills, as read for its session, that the user may
-    /// use. One
-    /// that can't be used is still run, and the tools driver says why it
-    /// can't.
+    /// use. One that can't be used is still run, and the tools driver says
+    /// why it can't.
     pub(super) fn skill_run_by(&self, chat: ChatId, message: &UserMessage) -> Option<String> {
         let (name, _) = invoked(message)?;
         let run = self.runs.get(&chat)?;
+        // By name exactly, on purpose: a skill's is lowercase, so `/Review`
+        // is no skill's, and goes as typed.
         (run.skills.known.iter())
             .find(|skill| skill.name == name && skill.user_invocable)
             .map(|skill| skill.name.clone())
@@ -339,7 +372,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
                 ),
             );
         };
-        let why = match load {
+        let (why, remedy) = match load {
             SkillLoad::Loaded { text } => {
                 // The message is marked with it, once, before it goes.
                 let marked = match self.turn(chat, turn).map(|each| &each.starter) {
@@ -359,15 +392,17 @@ impl<A: AppItem, D: AppData> Core<A, D> {
                 }
                 return self.pump(now, chat, out);
             }
-            SkillLoad::Unusable(problem) => problem,
-            SkillLoad::Failed(why) => {
-                SkillProblem::Unreadable(agent_text(&why, self.host.limits.failure_text))
-            }
+            SkillLoad::Unusable(problem) => (problem, None),
+            // Reading it may work next time.
+            SkillLoad::Failed(why) => (
+                SkillProblem::Unreadable(agent_text(&why, self.host.limits.failure_text)),
+                Some(Remedy::SendAgain),
+            ),
             // Gone since it was read, or never the chat's after all; and
             // the user may use it, as it was run.
-            _ => SkillProblem::Missing,
+            _ => (SkillProblem::Missing, None),
         };
-        self.skill_failed(now, chat, (turn, skill), why, out);
+        self.skill_failed(now, chat, (turn, skill), (why, remedy), out);
     }
 
     /// The skill for `chat`'s next turn wasn't loaded in time: the turn
@@ -390,20 +425,22 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             }
             return;
         }
-        let wait = self.host.timers.skills_read;
-        let why = format!("loading it took longer than {}", seconds(wait));
-        self.skill_failed(now, chat, (turn, skill), SkillProblem::Unreadable(why), out);
+        let ms = u64::try_from(self.host.timers.skills_read.as_millis()).unwrap_or(u64::MAX);
+        let why = SkillProblem::TooSlow { ms };
+        // It may load in time next time.
+        let remedy = Some(Remedy::SendAgain);
+        self.skill_failed(now, chat, (turn, skill), (why, remedy), out);
     }
 
     /// `chat`'s turn `turn`, which runs the skill `skill`, fails, as the
-    /// skill couldn't be loaded, for `why`: nothing is sent, and the next
-    /// turn waiting goes.
+    /// skill couldn't be loaded, for `why`, with `remedy` if sending it
+    /// again may work: nothing is sent, and the next turn waiting goes.
     fn skill_failed(
         &mut self,
         now: Now,
         chat: ChatId,
         (turn, skill): (TurnId, String),
-        why: SkillProblem,
+        (why, remedy): (SkillProblem, Option<Remedy>),
         out: &mut Vec<Directive<A, D>>,
     ) {
         if let Some(run) = self.runs.get_mut(&chat) {
@@ -412,7 +449,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         let failure = Failure {
             reason: FailureReason::SkillUnavailable { skill, why },
             agent_said: None,
-            remedy: None,
+            remedy,
         };
         self.set_life(now, chat, turn, TurnLife::Failed(failure));
         self.pump(now, chat, out);

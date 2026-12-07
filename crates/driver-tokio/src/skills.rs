@@ -452,11 +452,12 @@ impl Library {
     }
 
     /// [`Library::read`], stopping `by` then, if it's given: from then on,
-    /// no more folders are looked in, so what's been found is answered
-    /// in time, and a project with folders slow to read can't cost the
-    /// chat every skill. Skills built into the app are taken all the same,
-    /// as they're read from memory. One the chat chose by name that wasn't
-    /// looked for isn't said to be missing.
+    /// nothing more is taken, so what's been found is answered in time,
+    /// and a project with folders slow to read can't cost the chat the
+    /// skills found before it. Nor is a skill built into the app from a
+    /// later source, as the source left unread may hold its name. One the
+    /// chat chose by name that wasn't looked for isn't said to be
+    /// missing.
     pub(crate) fn read_until(
         &self,
         cwd: &Path,
@@ -475,14 +476,15 @@ impl Library {
             project: 0,
             by,
             cut: false,
+            stopped: false,
         };
         for source in &self.skills.sources {
-            if walk.found_all() {
+            if walk.found_all() || walk.stopped {
                 break;
             }
             match source {
                 Source::Embedded(skill) => walk.embedded(skill, &self.embedded),
-                _ if walk.late() => {}
+                _ if walk.late() => break,
                 Source::Folder(folder) => walk.folder(folder, Kind::Folder),
                 Source::Personal(home) => {
                     if let Some(home) = home.clone().or_else(home_folder) {
@@ -532,26 +534,13 @@ impl Library {
             remove_all(&fresh);
             return Err(error);
         }
-        let swapped = match rustix::fs::renameat_with(
-            rustix::fs::CWD,
-            &fresh,
-            rustix::fs::CWD,
-            root,
-            rustix::fs::RenameFlags::EXCHANGE,
-        ) {
-            Ok(()) => Ok(()),
-            // Nothing there yet to swap with.
-            Err(Errno::NOENT) => std::fs::rename(&fresh, root),
+        let swapped = match swap_in(&fresh, root, || {}) {
             // A file system that can't swap: moved aside, then replaced.
-            Err(Errno::INVAL | Errno::NOSYS) => {
+            Err(error) if matches!(error.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS)) => {
                 let old = parent.join(format!("{tag}{}-{no}.old", std::process::id()));
-                std::fs::rename(root, &old).and_then(|()| {
-                    let renamed = std::fs::rename(&fresh, root);
-                    remove_all(&old);
-                    renamed
-                })
+                swap_aside(&fresh, root, &old)
             }
-            Err(error) => Err(error.into()),
+            swapped => swapped,
         };
         // What was there, swapped out, or what couldn't be swapped in.
         remove_all(&fresh);
@@ -576,6 +565,46 @@ impl Library {
         }
         open_folders(folder)
     }
+}
+
+/// Swaps the folder `fresh` with `root`, whole, or moves it there if
+/// `root` isn't there; `meanwhile` is what may happen between finding it
+/// isn't and moving it, for tests.
+fn swap_in(fresh: &Path, root: &Path, meanwhile: impl FnOnce()) -> io::Result<()> {
+    let exchange =
+        || rustix::fs::renameat_with(CWD, fresh, CWD, root, rustix::fs::RenameFlags::EXCHANGE);
+    match exchange() {
+        Ok(()) => Ok(()),
+        Err(Errno::NOENT) => {
+            meanwhile();
+            match std::fs::rename(fresh, root) {
+                // Another CAF starting just then wrote it first: swapped
+                // with, after all.
+                Err(error)
+                    if matches!(error.raw_os_error(), Some(libc::ENOTEMPTY | libc::EEXIST)) =>
+                {
+                    exchange().map_err(io::Error::from)
+                }
+                renamed => renamed,
+            }
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Moves `root` aside to `old`, then `fresh` to `root`, then removes
+/// `old`: for a file system that can't swap two folders. If `fresh` can't
+/// take its place, `root` is put back as it was.
+fn swap_aside(fresh: &Path, root: &Path, old: &Path) -> io::Result<()> {
+    std::fs::rename(root, old)?;
+    if let Err(error) = std::fs::rename(fresh, root) {
+        if let Err(back) = std::fs::rename(old, root) {
+            log::warn!(target: "caf", "the app's skills in {} couldn't be put back after failing to be replaced: {back}", root.display());
+        }
+        return Err(error);
+    }
+    remove_all(old);
+    Ok(())
 }
 
 /// Writes `skill`'s files to `folder`, each read-only, and runnable too if
@@ -697,6 +726,10 @@ struct Walk<'a> {
     /// Whether anything was left unread, past a limit or the deadline: if
     /// so, a skill the chat chose that wasn't found may be there yet.
     cut: bool,
+    /// Whether it stopped, past the deadline or with no more folders to
+    /// look in: no later source is taken from, as one left unread may
+    /// hold its names.
+    stopped: bool,
 }
 
 /// What kind of folder of skills is being read.
@@ -736,6 +769,7 @@ impl Walk<'_> {
     fn late(&mut self) -> bool {
         let late = self.by.is_some_and(|by| Instant::now() >= by);
         self.cut |= late;
+        self.stopped |= late;
         late
     }
 
@@ -832,6 +866,7 @@ impl Walk<'_> {
                 || self.folders == 0;
             if full || self.late() {
                 self.cut = true;
+                self.stopped |= self.folders == 0;
                 return;
             }
             if self.found_all() {
@@ -1077,6 +1112,55 @@ const UNSUPPORTED: [&str; 10] = [
 /// The most a `SKILL.md`'s frontmatter may be, in bytes.
 const MOST_FRONTMATTER: usize = 8 << 10;
 
+/// The deepest a `SKILL.md`'s frontmatter may nest lists and sets of
+/// fields written inline, in `[` and `{`.
+const MOST_NESTING: usize = 32;
+
+/// How deep YAML `front` nests lists and sets of fields written inline:
+/// its `[` and `{`, not those in quotes or a comment.
+fn deepest(front: &str) -> usize {
+    let (mut depth, mut deepest) = (0_usize, 0);
+    // The quote it's in, if it's in one.
+    let mut quote: Option<char> = None;
+    // The last character, and the last that wasn't space: a quote opens
+    // only where a value may start, and a comment only after space.
+    let (mut last, mut last_seen) = ('\n', '\n');
+    let mut characters = front.chars().peekable();
+    while let Some(character) = characters.next() {
+        match (quote, character) {
+            (Some('"'), '\\') => {
+                characters.next();
+            }
+            (Some(open), character) if character == open => {
+                // `''` in single quotes is a quote.
+                if open == '\'' && characters.peek() == Some(&'\'') {
+                    characters.next();
+                } else {
+                    quote = None;
+                }
+            }
+            (Some(_), _) => {}
+            (None, '"' | '\'') if matches!(last_seen, ':' | '-' | '[' | '{' | ',' | '?' | '\n') => {
+                quote = Some(character);
+            }
+            (None, '#') if last.is_whitespace() => {
+                while characters.next_if(|next| *next != '\n').is_some() {}
+            }
+            (None, '[' | '{') => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            (None, ']' | '}') => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        last = character;
+        if character == '\n' || !character.is_whitespace() {
+            last_seen = character;
+        }
+    }
+    deepest
+}
+
 /// Checks `text`, the `SKILL.md` in the folder named `folder`: what it
 /// says, and the first thing found wrong with it, if anything is.
 fn check(text: &str, folder: &str) -> Checked {
@@ -1105,6 +1189,13 @@ fn check(text: &str, folder: &str) -> Checked {
         )));
         return checked;
     }
+    // Nor YAML nested so deep that parsing it would take long.
+    if deepest(front) > MOST_NESTING {
+        checked.problem = Some(SkillProblem::BadFrontmatter(format!(
+            "its frontmatter nests deeper than {MOST_NESTING}"
+        )));
+        return checked;
+    }
     checked.problem = frontmatter(front, folder, &mut checked)
         .err()
         .or_else(|| body_problem(&checked.body));
@@ -1123,7 +1214,8 @@ fn frontmatter(front: &str, folder: &str, checked: &mut Checked) -> Result<(), S
         Value::Null => serde_yaml_ng::Mapping::new(),
         _ => return Err(bad("it isn't a set of fields".to_owned())),
     };
-    // A plain number or flag where text goes is its text, as written.
+    // A plain number or flag where text goes is read as text: the number
+    // as YAML reads it, so `1.50` is `1.5`.
     let text = |field: &str| match fields.get(field) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(text)) => Ok(Some(text.trim().to_owned())),
@@ -1197,10 +1289,16 @@ fn split(text: &str) -> Result<(&str, &str), &'static str> {
 
 /// What's wrong with a skill's `body`, if anything: shell lines, which
 /// CAF never runs, or arguments taken by number (`$ARGUMENTS[0]`), which
-/// it doesn't split. What's in a block of code, fenced or indented, as
-/// CommonMark reads them, is only an example, so it's passed over. A bare
-/// `$1` is left as it is: CAF never puts anything in its place, so it's
-/// only text, such as a price.
+/// it doesn't split. What's in a block of code, fenced or indented, is
+/// only an example, so it's passed over. A bare `$1` is left as it is:
+/// CAF never puts anything in its place, so it's only text, such as a
+/// price.
+///
+/// Blocks of code are found as CommonMark finds them at the top level
+/// only: lists and block quotes aren't read as containers. A fence or
+/// indented code in a list item is found as it would be at the top level,
+/// so one at most three in, or four or more after a blank line, is code;
+/// in a block quote, what follows `>` is never code.
 fn body_problem(body: &str) -> Option<SkillProblem> {
     // The fence the block of code it's in began with, if it's in one: its
     // character, and how many.

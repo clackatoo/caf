@@ -523,19 +523,24 @@ fn a_skill_that_cant_be_loaded_fails_its_turn_and_nothing_is_sent() {
         } })
     );
     assert_eq!(turns[1]["id"], second.expect("sent").0);
-    // Each way a load can fail says why.
-    for (load, why) in [
+    // Each way a load can fail says why; one that may pass offers sending
+    // it again.
+    let again = json!({ "type": "SendAgain" });
+    for (load, why, remedy) in [
         (
             SkillLoad::Unusable(SkillProblem::ShellLines),
             json!({ "type": "ShellLines" }),
+            Value::Null,
         ),
         (
             SkillLoad::Failed("permission denied".to_owned()),
             json!({ "type": "Unreadable", "value": "permission denied" }),
+            again.clone(),
         ),
         (
             SkillLoad::Unknown { suggestion: None },
             json!({ "type": "Missing" }),
+            Value::Null,
         ),
     ] {
         let mut script = with_skills();
@@ -543,10 +548,9 @@ fn a_skill_that_cant_be_loaded_fails_its_turn_and_nothing_is_sent() {
         let request = request_of(&the_directive(&out, "LoadSkill"));
         let out = script.skill_loaded(request, load);
         assert!(with(&out, "write").is_empty(), "{out:#?}");
-        assert_eq!(
-            script.chat(CHAT)["turns"][0]["life"]["value"]["reason"]["value"]["why"],
-            why
-        );
+        let failed = &script.chat(CHAT)["turns"][0]["life"]["value"];
+        assert_eq!(failed["reason"]["value"]["why"], why);
+        assert_eq!(failed["remedy"], remedy);
     }
 }
 
@@ -559,11 +563,17 @@ fn a_skill_not_loaded_in_time_fails_its_turn() {
     script.at(3100);
     let out = script.woken();
     assert!(with(&out, "write").is_empty(), "{out:#?}");
+    let failed = script.chat(CHAT)["turns"][0]["life"]["value"].clone();
     assert_eq!(
-        script.chat(CHAT)["turns"][0]["life"]["value"]["reason"],
+        failed["reason"],
         json!({ "type": "SkillUnavailable", "value": { "skill": "review", "why": {
-            "type": "Unreadable", "value": "loading it took longer than 3 s",
+            "type": "TooSlow", "value": { "ms": 3000 },
         } } })
+    );
+    assert_eq!(failed["remedy"], json!({ "type": "SendAgain" }));
+    assert_eq!(
+        SkillProblem::TooSlow { ms: 3000 }.words(),
+        "it took longer than 3 s to load"
     );
     // The load that comes after is too late.
     let out = script.skill_loaded(
@@ -593,4 +603,127 @@ fn a_message_stopped_while_its_skill_loads_is_never_sent() {
     // The next one that runs it loads it afresh.
     let (_, out) = script.send(CHAT, "/review again");
     assert_ne!(request_of(&the_directive(&out, "LoadSkill")), request);
+}
+
+/// Opens a chat with the app's skills, its read asked for: the request.
+fn reading(script: &mut Script) -> SkillRequest {
+    let out = opening(script, OpenChat::new("claude", "/work"));
+    request_of(&the_directive(&out, "ReadSkills"))
+}
+
+#[test]
+fn a_chat_stopped_while_its_skills_are_read_reads_them_again_as_it_opens_again() {
+    let mut script = Script::new(host());
+    let first = reading(&mut script);
+    script.stop(CHAT).0.expect("stopped");
+    // Its answer is too late, and asks nothing.
+    let out = script.skills_read(first, Ok(catalogue()));
+    assert!(told(&out).is_empty(), "{out:#?}");
+    // A message soon after opens it again, and its skills are read again.
+    script.at(1000);
+    let (_, out) = script.send(CHAT, "/review");
+    let again = request_of(&the_directive(&out, "ReadSkills"));
+    assert_ne!(again, first);
+    // The first read's time passing changes nothing.
+    script.at(3000);
+    let out = script.woken();
+    assert!(with(&out, "write").is_empty(), "{out:#?}");
+    let out = script.skills_read(again, Ok(catalogue()));
+    let new = sent(&out, "session/new");
+    assert_eq!(system_prompt(&new), format!("{OWN_SKILL}\n\n{LISTING}"));
+    let out = script.answers(
+        PROC,
+        new["id"].as_u64().expect("an id"),
+        &json!({ "modes": default_modes(), "sessionId": SESSION }),
+    );
+    assert_eq!(the_directive(&out, "LoadSkill")["name"], "review");
+    assert!(
+        !script.chat(CHAT).to_string().contains("SkillsUnread"),
+        "no note of skills unread"
+    );
+}
+
+#[test]
+fn skills_read_for_a_session_that_never_opened_are_read_again() {
+    let mut script = Script::new(host());
+    let first = reading(&mut script);
+    let out = script.skills_read(first, Ok(catalogue()));
+    let new = sent(&out, "session/new")["id"].as_u64().expect("an id");
+    // The agent refuses the session: the chat is lost.
+    script.fails(PROC, new, &json!({ "code": -32603, "message": "no" }));
+    // Opened again, it reads them afresh.
+    let (_, out) = script.send(CHAT, "hi");
+    assert_ne!(request_of(&the_directive(&out, "ReadSkills")), first);
+}
+
+#[test]
+fn a_session_gone_and_opened_new_uses_the_skills_just_read() {
+    let mut script = Script::new(host());
+    let mut open = OpenChat::new("claude", "/work");
+    open.session = crate::core::SessionChoice::Continue(crate::ids::AgentSessionId("old".into()));
+    let out = opening(&mut script, open);
+    let request = request_of(&the_directive(&out, "ReadSkills"));
+    let out = script.skills_read(request, Ok(catalogue()));
+    let resume = sent(&out, "session/resume")["id"].as_u64().expect("an id");
+    let out = script.fails(
+        PROC,
+        resume,
+        &json!({ "code": -32002, "message": "Resource not found: old" }),
+    );
+    // A new one, at once, with the same skills: they aren't read twice.
+    assert!(told(&out).is_empty(), "{out:#?}");
+    assert_eq!(
+        system_prompt(&sent(&out, "session/new")),
+        format!("{OWN_SKILL}\n\n{LISTING}")
+    );
+}
+
+#[test]
+fn skills_are_never_listed_to_a_chat_not_served_skill() {
+    let mut script = Script::new(host());
+    // A relay whose command can't be sent as it is: ACP gives an MCP
+    // server no folder to start in.
+    let mut serving = super::serving().with_skills();
+    serving.relay.cwd = Some("/opt/app".into());
+    script.event(Event::Serving(serving));
+    assert_eq!(script.open(OpenChat::new("claude", "/work")).0, Ok(CHAT));
+    let out = script.answers(PROC, 1000, &claude_init());
+    let request = request_of(&the_directive(&out, "ReadSkills"));
+    let out = script.skills_read(request, Ok(catalogue()));
+    assert_eq!(with(&out, "report")[0]["report"], "Warn");
+    let new = sent(&out, "session/new");
+    assert_eq!(new["params"]["mcpServers"], json!([]));
+    assert_eq!(system_prompt(&new), OWN);
+}
+
+#[test]
+fn an_app_cant_give_a_chat_skill_itself() {
+    let mut script = Script::new(host());
+    script.serving();
+    let open = OpenChat::new("claude", "/work").with_tools(Tools::caf([CafTool::Skill]));
+    let (chat, out) = script.open(open);
+    assert_eq!(chat, Ok(CHAT));
+    assert!(told(&out).is_empty(), "nothing served: {out:#?}");
+    let out = script.answers(PROC, 1000, &claude_init());
+    let new = sent(&out, "session/new");
+    assert_eq!(new["params"]["mcpServers"], json!([]));
+    assert_eq!(system_prompt(&new), OWN);
+}
+
+#[test]
+fn a_chat_choosing_skills_from_an_app_with_none_is_warned_of() {
+    let mut script = Script::new(host());
+    script.serving();
+    let open = OpenChat::new("claude", "/work")
+        .with_tools(Tools::none().with_skills(SkillChoice::only(["review"])));
+    let (chat, out) = script.open(open);
+    assert_eq!(chat, Ok(CHAT));
+    let reports = with(&out, "report");
+    assert!(
+        reports.iter().any(|each| each["report"] == "Warn"
+            && each["message"]
+                .as_str()
+                .is_some_and(|text| text.contains("skills"))),
+        "{out:#?}"
+    );
 }
