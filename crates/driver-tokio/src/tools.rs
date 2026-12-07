@@ -524,6 +524,10 @@ pub(crate) struct ToolsDriver<A: AppItem = NoAppItems> {
     /// Whether the embedded skills have been written, as the driver
     /// started: each read waits for it.
     written: watch::Receiver<bool>,
+    /// For a test: holds the writing of the embedded skills until it's
+    /// sent something, or dropped.
+    #[cfg(test)]
+    hold_write: Option<std::sync::mpsc::Receiver<()>>,
 }
 
 /// A read or load of skills, done.
@@ -789,6 +793,8 @@ impl<A: AppItem> ToolsDriver<A> {
             skill_work: JoinSet::new(),
             read_within: Timers::default().skills_read,
             written: watch::channel(true).1,
+            #[cfg(test)]
+            hold_write: None,
         }
     }
 
@@ -808,7 +814,13 @@ impl<A: AppItem> ToolsDriver<A> {
         if self.folder.is_some() {
             let (done, written) = watch::channel(false);
             let writing = Arc::clone(&library);
+            #[cfg(test)]
+            let hold = self.hold_write.take();
             let write = move || {
+                #[cfg(test)]
+                if let Some(hold) = hold {
+                    let _ = hold.recv();
+                }
                 if !writing.has_embedded() {
                     remove_all(&root);
                 } else if let Err(error) = writing.write_embedded() {
@@ -1166,8 +1178,10 @@ impl<A: AppItem> ToolsDriver<A> {
                 let mut written = self.written.clone();
                 self.skill_work.spawn(async move {
                     // Whether or not writing them worked, or the writer
-                    // panicked.
-                    let _ = written.wait_for(|done| *done).await;
+                    // panicked; and past the deadline, read anyway, as the
+                    // embedded skills are read from memory.
+                    let writing = written.wait_for(|done| *done);
+                    let _ = tokio::time::timeout_at(Instant::from_std(by), writing).await;
                     let read = tokio::task::spawn_blocking(move || {
                         library.read_until(&cwd, &choice, trust_project, Some(by))
                     });
@@ -2935,7 +2949,7 @@ mod tests {
     use tokio::net::unix::OwnedReadHalf;
     use tokio::sync::oneshot;
 
-    use caf_core::skill::{MOST_EMBEDDED_SKILL, SkillChoice, SkillInfo};
+    use caf_core::skill::{SkillChoice, SkillInfo};
 
     use super::*;
     use crate::skills::EmbeddedSkill;
@@ -3069,15 +3083,41 @@ mod tests {
 
     /// A harness whose driver serves the app's tools `app` too.
     fn harness_serving(panics: bool, auto_taken: bool, app: AppTools) -> Harness {
-        harness_full(panics, auto_taken, app, Skills::new())
+        harness_full(panics, auto_taken, app, Skills::new(), None, None)
     }
 
     /// A harness whose driver reads `skills` for its chats.
     fn harness_skills(skills: Skills) -> Harness {
-        harness_full(false, true, AppTools::new(), skills)
+        harness_full(false, true, AppTools::new(), skills, None, None)
     }
 
-    fn harness_full(panics: bool, auto_taken: bool, app: AppTools, skills: Skills) -> Harness {
+    /// A harness whose driver reads `skills` for its chats, each read
+    /// given `read_within`, whose writing of the embedded ones waits until
+    /// the sender given back sends, or is dropped.
+    fn harness_held(
+        skills: Skills,
+        read_within: Duration,
+    ) -> (Harness, std::sync::mpsc::Sender<()>) {
+        let (release, hold) = std::sync::mpsc::channel();
+        let h = harness_full(
+            false,
+            true,
+            AppTools::new(),
+            skills,
+            Some(hold),
+            Some(read_within),
+        );
+        (h, release)
+    }
+
+    fn harness_full(
+        panics: bool,
+        auto_taken: bool,
+        app: AppTools,
+        skills: Skills,
+        hold: Option<std::sync::mpsc::Receiver<()>>,
+        read_within: Option<Duration>,
+    ) -> Harness {
         let dir = Dir::new();
         let (runs, run) = mpsc::unbounded_channel();
         let (dropped, drop_seen) = mpsc::unbounded_channel();
@@ -3095,7 +3135,9 @@ mod tests {
         };
         let (mut driver, serving) =
             ToolsDriver::listen(config, SpawnCommand::new("/bin/false"), "test").unwrap();
-        driver.with_skills(skills, "test", Timers::default().skills_read);
+        driver.hold_write = hold;
+        let read_within = read_within.unwrap_or(Timers::default().skills_read);
+        driver.with_skills(skills, "test", read_within);
         let (directives, mut given) = mpsc::unbounded_channel();
         let (reported, reports) = mpsc::unbounded_channel();
         let finished = tokio::spawn(async move {
@@ -5986,22 +6028,62 @@ mod tests {
         );
     }
 
+    /// The skill `brand`, built in.
+    fn brand() -> Skills {
+        Skills::new().embedded(EmbeddedSkill::new("brand").text(
+            "SKILL.md",
+            "---\nname: brand\ndescription: House style.\n---\nUse it.\n",
+        ))
+    }
+
+    /// Asks for `CHAT`'s skills, as request 1.
+    fn ask_for_skills(h: &Harness) {
+        h.apply(ToolDirective::ReadSkills {
+            chat: CHAT,
+            request: SkillRequest(1),
+            cwd: "/work".into(),
+            choice: SkillChoice::All,
+            trust_project: false,
+        });
+    }
+
     #[tokio::test]
     async fn a_chats_skills_are_answered_only_once_the_embedded_ones_are_written() {
-        // Big enough to take a while to write.
-        let skill = EmbeddedSkill::new("brand")
-            .text(
-                "SKILL.md",
-                "---\nname: brand\ndescription: House style.\n---\nUse it.\n",
-            )
-            .file("big.bin", vec![7; MOST_EMBEDDED_SKILL - 4096]);
-        let mut h = harness_skills(Skills::new().embedded(skill));
-        let folder = h._dir.0.join("skills/test/brand");
-        read_skills(&mut h, CHAT, 1, SkillChoice::All)
-            .await
-            .unwrap();
-        let written = std::fs::metadata(folder.join("big.bin")).map(|meta| meta.len());
-        assert_eq!(written.ok(), Some((MOST_EMBEDDED_SKILL - 4096) as u64));
+        let (mut h, release) = harness_held(brand(), Timers::default().skills_read);
+        ask_for_skills(&h);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            h.reports.try_recv().is_err(),
+            "no answer while they're being written"
+        );
+        release.send(()).unwrap();
+        let report = h.report().await;
+        assert!(
+            matches!(
+                report,
+                Report::Skills {
+                    event: SkillEvent::Read { .. },
+                    ..
+                }
+            ),
+            "{report:?}"
+        );
+        assert!(h._dir.0.join("skills/test/brand/SKILL.md").exists());
+    }
+
+    #[tokio::test]
+    async fn a_read_waits_for_the_embedded_skills_to_be_written_no_longer_than_its_deadline() {
+        let (mut h, release) = harness_held(brand(), Duration::from_millis(300));
+        ask_for_skills(&h);
+        // Answered all the same, as they're read from memory.
+        match h.report().await {
+            Report::Skills {
+                event: SkillEvent::Read { skills, .. },
+                ..
+            } => assert_eq!(skills.unwrap().len(), 1),
+            other => panic!("expected the skills read, got {other:?}"),
+        }
+        drop(release);
     }
 
     #[tokio::test]
