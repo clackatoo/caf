@@ -402,6 +402,17 @@ describe("a chat's skills", () => {
     expect(caf.skills(other)).toBeUndefined();
   });
 
+  test("a listed chat whose skills were just said, then let go, forgets them at once", async () => {
+    const { caf, link } = await connected();
+    const summary = (id: string) => ({ id, agent: "claude", cwd: "/a", label: null, shelf: null, archived: null });
+    link.deliver({ type: "Chats", value: [summary(CHAT), summary(other)] });
+    link.deliver(skills(other, [skill("review")]));
+    expect(caf.skills(other)).toStrictEqual([skill("review")]);
+    // It was listed: a list without it means it's gone, not that it isn't listed yet.
+    link.deliver({ type: "Chats", value: [summary(CHAT)] });
+    expect(caf.skills(other)).toBeUndefined();
+  });
+
   test("are forgotten for a chat let go before it was ever listed, once a list after them doesn't have it", async () => {
     const { caf, link } = await connected();
     const summary = (id: string) => ({ id, agent: "claude", cwd: "/a", label: null, shelf: null, archived: null });

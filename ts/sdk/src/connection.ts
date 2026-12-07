@@ -681,11 +681,13 @@ export class Connection {
       case "Chats": {
         if (!isArrayOf(value, isSummary)) return this.#end();
         // A chat not in the list has no skills any more, even one let go
-        // before it was ever listed. One whose skills were said since the
-        // last list keeps them until the next: it may not be listed yet.
+        // before it was ever listed. One that wasn't in the last list
+        // either, whose skills were said since, keeps them until the next:
+        // it may not be listed yet.
         const listed = new Set(value.map((chat) => chat.id));
+        const was = new Set(this.#chats.map((chat) => chat.id));
         for (const chat of [...this.#skills.keys()]) {
-          if (!listed.has(chat) && !this.#skillsSince.has(chat)) this.#skills.delete(chat);
+          if (!listed.has(chat) && (was.has(chat) || !this.#skillsSince.has(chat))) this.#skills.delete(chat);
         }
         this.#skillsSince.clear();
         this.#chats = value;
