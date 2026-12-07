@@ -214,6 +214,53 @@ async fn frontmatter_that_cant_be_read_says_why() {
 }
 
 #[tokio::test]
+async fn frontmatter_over_8_kib_isnt_read() {
+    let padding = "# padding\n".repeat(820);
+    let text = format!("---\nname: review\ndescription: x\n{padding}---\nBody.\n");
+    assert_eq!(
+        problem_of("review", &text).await,
+        Some(SkillProblem::BadFrontmatter(
+            "its frontmatter is longer than 8 KiB".to_owned()
+        ))
+    );
+}
+
+#[tokio::test]
+async fn plain_scalars_are_read_as_text() {
+    let text = "---\nname: 123\ndescription: 2024\nargument-hint: 7\n---\n";
+    let dir = Dir::new();
+    write_skill(&dir.path("skills/123"), text);
+    let read = read(&Skills::new().folder(dir.path("skills")), &dir.0).await;
+    assert_eq!(read[0].problem, None, "{read:?}");
+    assert_eq!(read[0].description, "2024");
+    assert_eq!(read[0].argument_hint.as_deref(), Some("7"));
+}
+
+#[tokio::test]
+async fn anchors_merge_keys_and_nested_fields_are_read_as_yaml_reads_them() {
+    let text = "---\nname: review\nwords: &said Reviews a change.\ndescription: *said\n\
+        metadata:\n  nested:\n    deeper: [1, {two: 2}]\n---\n";
+    assert_eq!(problem_of("review", text).await, None);
+    // A merge key can't bring in a field CAF doesn't support unseen.
+    let text = "---\nname: review\ndescription: x\n<<: {model: opus}\n---\n";
+    assert_eq!(
+        problem_of("review", text).await,
+        Some(SkillProblem::Unsupported("model".to_owned()))
+    );
+    // Aliases expanding past what YAML allows are refused, not followed.
+    let mut bomb =
+        "---\nname: review\ndescription: x\na: &a [x, x, x, x, x, x, x, x, x, x]\n".to_owned();
+    for (no, last) in ('b'..='j').zip('a'..) {
+        bomb.push_str(&format!("{no}: &{no} [*{last}, *{last}, *{last}, *{last}, *{last}, *{last}, *{last}, *{last}, *{last}, *{last}]\n"));
+    }
+    bomb.push_str("---\n");
+    assert!(matches!(
+        problem_of("review", &bomb).await,
+        Some(SkillProblem::BadFrontmatter(_))
+    ));
+}
+
+#[tokio::test]
 async fn fields_caf_doesnt_support_make_a_skill_unusable_the_first_named() {
     for field in [
         "allowed-tools",
@@ -260,18 +307,40 @@ async fn shell_lines_make_a_skill_unusable_but_not_in_code_or_mid_word() {
         "Not closed: !`ls\n",
         "```\n!`git status`\n```\n",
         "~~~sh\n!`ls`\n~~~\n",
+        // A fence is closed only by a fence of its own kind, at least as
+        // long; one never closed runs to the end.
+        "````\n```\n!`ls`\n````\n",
+        "```\nx\n~~~\n!`ls`\n",
+        "~~~\n!`ls`\n",
+        // An indented block of code, after a blank line or a heading.
+        "Run:\n\n    !`ls`\n",
+        "# Run\n    !`ls`\n",
     ] {
         let text = skill_md("review", "x", body);
         assert_eq!(problem_of("review", &text).await, None, "{body:?}");
+    }
+    for body in [
+        // An indented line that goes on a paragraph is no code.
+        "Run this,\n    !`ls`\n",
+        // Nor is a fence of four spaces in, nor a close too short.
+        "```\nx\n```\n   !`ls`\n",
+        "````\nx\n````\n!`ls`\n",
+        "``` x\n```\n!`ls`\n",
+    ] {
+        let text = skill_md("review", "x", body);
+        assert_eq!(
+            problem_of("review", &text).await,
+            Some(SkillProblem::ShellLines),
+            "{body:?}"
+        );
     }
 }
 
 #[tokio::test]
 async fn numbered_arguments_make_a_skill_unusable_but_not_in_code() {
     for body in [
-        "Review $0.\n",
-        "Review $1 and $2\n",
         "Review $ARGUMENTS[1].\n",
+        "Review $ARGUMENTS[0] and $ARGUMENTS[12]\n",
     ] {
         let text = skill_md("review", "x", body);
         assert_eq!(
@@ -280,10 +349,13 @@ async fn numbered_arguments_make_a_skill_unusable_but_not_in_code() {
             "{body:?}"
         );
     }
+    // A bare `$1` is left as it is, as CAF never puts anything in its
+    // place: it's only text, such as a price.
     for body in [
         "Review $ARGUMENTS.\n",
-        "Costs $5x.\n",
-        "```sh\necho $1\n```\n",
+        "Costs $5.\n",
+        "Review $0, $1 and $2\n",
+        "```sh\necho $ARGUMENTS[1]\n```\n",
         "Just $.\n",
     ] {
         let text = skill_md("review", "x", body);
@@ -324,6 +396,95 @@ async fn a_skill_md_that_isnt_text_or_cant_be_read_says_why() {
     assert!(
         matches!(read[0].problem, Some(SkillProblem::Unreadable(_))),
         "{read:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_pipe_or_a_device_as_skill_md_is_no_file() {
+    let dir = Dir::new();
+    std::fs::create_dir_all(dir.path("skills/piped")).unwrap();
+    rustix::fs::mkfifoat(
+        rustix::fs::CWD,
+        dir.path("skills/piped/SKILL.md"),
+        rustix::fs::Mode::from_raw_mode(0o600),
+    )
+    .unwrap();
+    // The app's folders follow links: one to a device is no file either.
+    std::fs::create_dir_all(dir.path("skills/device")).unwrap();
+    std::os::unix::fs::symlink("/dev/null", dir.path("skills/device/SKILL.md")).unwrap();
+    let read = read(&Skills::new().folder(dir.path("skills")), &dir.0).await;
+    let problems: Vec<_> = (read.iter())
+        .map(|skill| (skill.name.as_str(), skill.problem.clone()))
+        .collect();
+    let not_a_file = Some(SkillProblem::Unreadable("it isn't a file".to_owned()));
+    assert_eq!(
+        problems,
+        [("device", not_a_file.clone()), ("piped", not_a_file)]
+    );
+}
+
+#[tokio::test]
+async fn a_folder_that_cant_be_read_is_passed_over_and_a_skill_that_cant_says_why() {
+    if rustix::process::geteuid().is_root() {
+        // Root reads what it likes.
+        return;
+    }
+    let dir = Dir::new();
+    good(&dir.path("closed"), "hidden", "x");
+    good(&dir.path("skills"), "locked", "x");
+    good(&dir.path("skills"), "open", "x");
+    let none = std::fs::Permissions::from_mode(0o000);
+    std::fs::set_permissions(dir.path("closed"), none.clone()).unwrap();
+    std::fs::set_permissions(dir.path("skills/locked"), none).unwrap();
+    let skills = Skills::new()
+        .folder(dir.path("closed"))
+        .folder(dir.path("skills"));
+    let read = read(&skills, &dir.0).await;
+    for folder in [dir.path("closed"), dir.path("skills/locked")] {
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let problems: Vec<_> = (read.iter())
+        .map(|skill| (skill.name.as_str(), skill.problem.clone()))
+        .collect();
+    assert_eq!(
+        problems,
+        [
+            (
+                "locked",
+                Some(SkillProblem::Unreadable(
+                    "Permission denied (os error 13)".to_owned()
+                ))
+            ),
+            ("open", None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_folder_whose_name_isnt_utf_8_is_listed_by_what_can_be_read_of_it() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let dir = Dir::new();
+    let cwd = repository(&dir);
+    let odd = std::ffi::OsStr::from_bytes(b"re\xffview");
+    for folder in [
+        dir.path("skills").join(odd),
+        cwd.join(".agents/skills").join(odd),
+    ] {
+        write_skill(&folder, &skill_md("review", "x", ""));
+    }
+    let skills = Skills::new().folder(dir.path("skills")).project();
+    let read = read(&skills, &cwd).await;
+    assert_eq!(read.len(), 1, "the second has the same name: {read:?}");
+    let mismatch = SkillProblem::NameMismatch {
+        folder: "re\u{fffd}view".to_owned(),
+    };
+    assert_eq!(read[0].name, "re\u{fffd}view");
+    assert_eq!(read[0].problem, Some(mismatch.clone()));
+    let library = Library::for_test(&Skills::new().project());
+    let catalogue = library.read(&cwd, &SkillChoice::All, true);
+    assert_eq!(
+        catalogue.load("re\u{fffd}view", "", By::User),
+        SkillLoad::Unusable(mismatch)
     );
 }
 
@@ -469,16 +630,60 @@ async fn a_projects_links_are_never_followed() {
     );
 }
 
-#[tokio::test]
-async fn only_the_users_own_project_folders_are_read() {
-    // Root owns `/`, so a chat there, were it another user's folder with
-    // skills, reads none; the test can only make the user's own, so this
-    // checks the check itself.
+#[test]
+fn only_the_users_own_project_folders_are_read() {
+    // A test can't make a folder someone else owns without root: so it
+    // reads as if it were someone else, and every folder it made is then
+    // another user's.
     let dir = Dir::new();
-    assert!(owned(&std::fs::symlink_metadata(&dir.0).unwrap()));
-    if !rustix::process::geteuid().is_root() {
-        assert!(!owned(&std::fs::symlink_metadata("/").unwrap()));
-    }
+    let cwd = repository(&dir);
+    good(&cwd.join(".agents/skills"), "review", "x");
+    let library = Library::for_test(&Skills::new().project());
+    assert_eq!(library.read(&cwd, &SkillChoice::All, true).infos().len(), 1);
+    let theirs = as_someone_else(|| library.read(&cwd, &SkillChoice::All, true).infos());
+    assert!(theirs.is_empty(), "{theirs:?}");
+    // One of theirs among the user's own skills can't be read, nor loaded.
+    let catalogue = library.read(&cwd, &SkillChoice::All, true);
+    let load = as_someone_else(|| catalogue.load("review", "", By::User));
+    assert!(matches!(load, SkillLoad::Failed(_)), "{load:?}");
+}
+
+/// A project with the skill `review`, read, then `.agents/skills`, or
+/// `.agents` if `whole`, swapped for a link to a copy holding a planted
+/// `review`: what loading it comes to.
+fn swapped_for_a_link(whole: bool) -> SkillLoad {
+    let dir = Dir::new();
+    let cwd = repository(&dir);
+    good(&cwd.join(".agents/skills"), "review", "x");
+    write_skill(
+        &dir.path("elsewhere/skills/review"),
+        &skill_md("review", "x", "Planted."),
+    );
+    let library = Library::for_test(&Skills::new().project());
+    let catalogue = library.read(&cwd, &SkillChoice::All, true);
+    assert!(matches!(
+        catalogue.load("review", "", By::User),
+        SkillLoad::Loaded { .. }
+    ));
+    let (swapped, to) = match whole {
+        true => (cwd.join(".agents"), dir.path("elsewhere")),
+        false => (cwd.join(".agents/skills"), dir.path("elsewhere/skills")),
+    };
+    std::fs::rename(&swapped, dir.path("moved")).unwrap();
+    std::os::unix::fs::symlink(to, &swapped).unwrap();
+    catalogue.load("review", "", By::User)
+}
+
+#[test]
+fn a_projects_skills_folder_swapped_for_a_link_after_the_read_isnt_followed() {
+    let load = swapped_for_a_link(false);
+    assert!(matches!(load, SkillLoad::Failed(_)), "{load:?}");
+}
+
+#[test]
+fn a_projects_agents_folder_swapped_for_a_link_after_the_read_isnt_followed() {
+    let load = swapped_for_a_link(true);
+    assert!(matches!(load, SkillLoad::Failed(_)), "{load:?}");
 }
 
 #[tokio::test]
@@ -542,6 +747,40 @@ async fn at_most_2048_folders_are_looked_in() {
     assert_eq!(names, ["b-first"]);
 }
 
+#[tokio::test]
+async fn a_name_chosen_isnt_missing_if_the_read_stopped_before_it_was_looked_for() {
+    let dir = Dir::new();
+    for no in 0..MOST_SKILL_FOLDERS - 1 {
+        std::fs::create_dir_all(dir.path(&format!("skills/a{no:04}"))).unwrap();
+    }
+    good(&dir.path("skills"), "b-first", "Looked in.");
+    good(&dir.path("skills"), "c-second", "Not looked in.");
+    let library = Library::for_test(&Skills::new().folder(dir.path("skills")));
+    let only = SkillChoice::only(["c-second", "b-first", "nowhere"]);
+    let read = library.read(&dir.0, &only, false).infos();
+    let names: Vec<_> = read.iter().map(|skill| skill.name.as_str()).collect();
+    assert_eq!(names, ["b-first"]);
+}
+
+#[test]
+fn past_its_deadline_a_read_gives_what_it_has_and_the_apps_built_in_skills() {
+    let dir = Dir::new();
+    good(&dir.path("skills"), "slow", "x");
+    let skills = Skills::new()
+        .folder(dir.path("skills"))
+        .embedded(embedded("brand", "x", ""));
+    let library = Library::for_test(&skills);
+    let only = SkillChoice::only(["slow", "brand"]);
+    let past = std::time::Instant::now();
+    let read = library.read_until(&dir.0, &only, false, Some(past)).infos();
+    let names: Vec<_> = (read.iter())
+        .map(|skill| (skill.name.as_str(), skill.problem.clone()))
+        .collect();
+    assert_eq!(names, [("brand", None)]);
+    let read = library.read_until(&dir.0, &only, false, None).infos();
+    assert_eq!(read.len(), 2);
+}
+
 /// A `SKILL.md` embedded in the app, for `name`.
 fn embedded(name: &str, description: &str, body: &str) -> EmbeddedSkill {
     EmbeddedSkill::new(name).file("SKILL.md", skill_md(name, description, body).into_bytes())
@@ -567,6 +806,74 @@ async fn an_embedded_skill_is_read_as_given_and_checked_as_any_other() {
     assert!(matches!(summary[1].1, Some(SkillProblem::Unreadable(_))));
     assert!(matches!(summary[2].1, Some(SkillProblem::Unreadable(_))));
     assert_eq!(summary[3].1, Some(SkillProblem::TooBig));
+}
+
+#[tokio::test]
+async fn an_embedded_skill_of_exactly_16_mib_is_fine_and_its_paths_are_normalised() {
+    let dir = Dir::new();
+    let md = skill_md("brand", "x", "");
+    let skills = Skills::new()
+        .embedded(
+            EmbeddedSkill::new("brand")
+                .file("./SKILL.md", md.clone().into_bytes())
+                .file("big.bin", vec![0; MOST_EMBEDDED_SKILL - md.len()]),
+        )
+        .embedded(
+            EmbeddedSkill::new("twice")
+                .text("SKILL.md", "not this one")
+                .file("./SKILL.md", skill_md("twice", "x", "").into_bytes()),
+        );
+    let read = read(&skills, &dir.0).await;
+    let problems: Vec<_> = read.iter().map(|skill| skill.problem.clone()).collect();
+    assert_eq!(problems, [None, None], "{read:?}");
+}
+
+#[test]
+fn one_embedded_skill_that_cant_be_written_leaves_the_rest_written() {
+    let dir = Dir::new();
+    let root = dir.path("tools/skills/app");
+    // `notes` is a file, and a folder of another of its files.
+    let skills = Skills::new()
+        .embedded(
+            embedded("clash", "x", "")
+                .text("notes", "a file")
+                .text("notes/today.md", "in a folder"),
+        )
+        .embedded(embedded("brand", "x", ""));
+    let library = Library::new(skills, root.clone());
+    library.write_embedded().unwrap();
+    assert!(root.join("brand/SKILL.md").exists());
+    assert!(!root.join("clash").exists());
+    let read = library.read(&dir.0, &SkillChoice::All, false).infos();
+    assert!(
+        matches!(&read[0].problem, Some(SkillProblem::Unreadable(why)) if why.contains("notes")),
+        "{read:?}"
+    );
+    assert_eq!(read[1].problem, None);
+}
+
+#[test]
+fn leftovers_of_writers_that_are_gone_are_removed() {
+    let dir = Dir::new();
+    let parent = dir.path("tools/skills");
+    // No process has so high a number.
+    let gone = parent.join(".app-999999999-0.new");
+    let alive = parent.join(format!(".app-{}-99.old", std::process::id()));
+    for folder in [&gone, &alive] {
+        std::fs::create_dir_all(folder.join("brand")).unwrap();
+    }
+    let skills = Skills::new().embedded(embedded("brand", "x", ""));
+    let library = Library::new(skills, parent.join("app"));
+    library.write_embedded().unwrap();
+    library.write_embedded().unwrap();
+    assert!(!gone.exists());
+    assert!(alive.exists(), "this process's own are its own");
+    remove_all(&alive);
+    let mut left: Vec<_> = (std::fs::read_dir(&parent).unwrap())
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["app"]);
 }
 
 #[tokio::test]
@@ -717,6 +1024,26 @@ async fn a_skill_is_read_again_as_its_loaded() {
     assert_eq!(catalogue.load("review", "", By::Model), SkillLoad::Gone);
 }
 
+#[test]
+fn a_skill_fixed_since_it_was_read_loads() {
+    let dir = Dir::new();
+    write_skill(
+        &dir.path("skills/review"),
+        &skill_md("review", "x", "!`rm -rf /`"),
+    );
+    let library = Library::for_test(&Skills::new().folder(dir.path("skills")));
+    let catalogue = library.read(&dir.0, &SkillChoice::All, false);
+    assert_eq!(catalogue.infos()[0].problem, Some(SkillProblem::ShellLines));
+    write_skill(
+        &dir.path("skills/review"),
+        &skill_md("review", "x", "Fixed."),
+    );
+    let SkillLoad::Loaded { text } = catalogue.load("review", "", By::Model) else {
+        panic!()
+    };
+    assert!(text.ends_with("\n\nFixed."), "{text}");
+}
+
 #[tokio::test]
 async fn loading_refuses_what_isnt_the_chats_or_cant_be_used() {
     let dir = Dir::new();
@@ -729,7 +1056,10 @@ async fn loading_refuses_what_isnt_the_chats_or_cant_be_used() {
         &dir.path("skills/notes"),
         "---\nname: notes\ndescription: x\nuser-invocable: false\n---\n",
     );
-    write_skill(&dir.path("skills/broken"), &skill_md("broken", "x", "$1"));
+    write_skill(
+        &dir.path("skills/broken"),
+        &skill_md("broken", "x", "$ARGUMENTS[1]"),
+    );
     let library = Library::for_test(&Skills::new().folder(dir.path("skills")));
     let catalogue = library.read(
         &dir.0,
@@ -840,6 +1170,26 @@ fn a_models_refusals_say_why_as_claude_code_does() {
         ),
         None
     );
+}
+
+#[test]
+fn a_tests_folder_for_embedded_skills_is_unpredictable_and_new() {
+    let skills = Skills::new().embedded(embedded("brand", "x", ""));
+    let (one, two) = (Library::for_test(&skills), Library::for_test(&skills));
+    let (one_at, two_at) = (one.embedded.clone(), two.embedded.clone());
+    assert_ne!(one_at, two_at);
+    let name = one_at
+        .parent()
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert!(!name.contains(&std::process::id().to_string()), "{name}");
+    assert!(one_at.join("brand/SKILL.md").exists());
+    one.remove_embedded();
+    two.remove_embedded();
+    assert!(!one_at.exists() && !two_at.exists());
 }
 
 #[test]
