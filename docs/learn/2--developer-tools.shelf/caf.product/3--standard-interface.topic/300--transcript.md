@@ -16,8 +16,9 @@ the agent did, in order, above the composer. It's built from CAF's record
 of the chat, a list of turns, each a list of items (see
 [Chats, turns, and items](~caf/concepts/chats-turns-and-items)).
 
-[See the transcript live](~attachments/caf-si-transcript), every state, in
-dark and light.
+[See the transcript live](~attachments/caf-si-transcript), every state but
+[a message that ran a skill](#a-message-that-ran-a-skill) and the Skill
+call, in dark and light.
 
 ![A finished turn: the message, one summary line, and the answer](transcript-finished.webp "A finished turn: its message, one line of chips for the work, and the answer in full")
 

@@ -78,9 +78,11 @@ let open = OpenChat::new("claude", folder)
 | `Only(names)` | Only these. A name found in no source is listed as missing (`SkillProblem::Missing`), and the chat opens all the same. |
 | `None` | None. |
 
-**A chat with skills is served Skill**, last of CAF's own tools, whether
-it was given any of the others or not. A chat with none isn't. `CafTool`
-has `Skill`, but it isn't in `CafTool::ALL`: you never give it, CAF does.
+**A chat with a skill the model may use is served Skill**, last of CAF's
+own tools, whether it was given any of the others or not. One whose skills
+are all only the user's, or can't be used, isn't, though the user's
+`/name` still works. `CafTool` has `Skill`, but it isn't in
+`CafTool::ALL`: you never give it, CAF does.
 
 **Nothing about skills is saved** but which skill a message ran (below).
 Give a restored chat its choice again in `RestoreChat::tools`, and its
@@ -138,7 +140,7 @@ Cut release $ARGUMENTS.
 | `argument-hint` | What to give it, such as `[version]`: shown to the user beside `/name`. |
 | `user-invocable` | Whether the user may run it with `/name`. True unless it says `false`. |
 | `disable-model-invocation` | Whether only the user may use it: the model isn't told of it, and can't use it. False unless it says `true`. |
-| `license`, `compatibility`, `metadata` | Read, and kept to itself. |
+| `license`, `compatibility`, `metadata` | Allowed; CAF doesn't use them. |
 
 Any other field is ignored.
 
@@ -162,7 +164,7 @@ it. The model is never told of it, and using it is refused.
 
 | `SkillProblem` | It can't be used because |
 | --- | --- |
-| `BadName` | Its name isn't one, as above. |
+| `BadName` | It has no name, or its name isn't one, as above. |
 | `NameMismatch { folder }` | Its name isn't its folder's. |
 | `NoDescription` | It has no description. |
 | `DescriptionTooLong` | Its description is longer than 1,024 characters. |
@@ -184,8 +186,9 @@ the top of the file; in a block quote, nothing is code.
 
 **Limits.** A chat has at most 256 skills, 128 of them from its project,
 and CAF looks in at most 2,048 folders finding them, in order of their
-names, so what's left out doesn't depend on the order the disk lists them
-in: past either, the rest are left out. Folders whose names start with a
+names among the first 8,192 entries of each folder, so what's left out
+doesn't depend on the order the disk lists them in: past either, the rest
+are left out. Folders whose names start with a
 dot are passed over.
 
 ## When they're read
@@ -198,8 +201,8 @@ model is given matches the skills it can use.
 The tools driver reads them, off CAF's loop, and the session waits for
 them, at most 3 seconds (`Timers::skills_read`). Past that, or if reading
 them fails, the session opens without skills, and the chat says so in a
-note (`Note::SkillsUnread`): *This chat's skills couldn't be read, so the
-agent started without them. They'll be read again when it's opened
+note (`Note::SkillsUnread`): *This chat's skills couldn't be read
+(*why*), so the agent started without them. They'll be read again when it's opened
 again.*
 
 What CAF knows of each skill is a `SkillInfo`: its name, description,
@@ -314,8 +317,9 @@ async fn release_is_given_its_version() {
 
 `try_skills` lists the skills a chat in a folder would have, its
 project's only if you say it trusts it; `load_skill` loads one as the
-user's `/name` would. Neither writes anything: an embedded skill is read
-as you gave it.
+user's `/name` would. Neither touches CAF's own folders: an embedded
+skill's files go to a temporary folder of their own, which is removed
+before they return.
 
 ## Recordings and saves
 

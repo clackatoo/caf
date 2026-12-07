@@ -11,7 +11,7 @@ related:
 
 CAF gives an agent its own tools in place of the agent's: **Read**,
 **Edit**, **Write** and **Bash**, **TaskStop** with Bash, and **Skill** to a
-chat with skills. How they
+chat with a skill the model may use. How they
 reach the agent is [Serving tools](~caf/concepts/serving-tools); what CAF
 records of each call is [Tool calls](~caf/concepts/tool-calls). This page
 is what the tools themselves do.
@@ -32,8 +32,10 @@ let open = OpenChat::new("claude", folder).with_tools(Tools::caf(CafTool::ALL));
 ```
 
 A chat given Bash gets TaskStop too, as Bash's background jobs need it,
-and a chat with [skills](~caf/concepts/giving-your-agent-skills) gets
-Skill, whatever else it was given. `CafTool::ALL` is the tools you choose
+and a chat with a [skill](~caf/concepts/giving-your-agent-skills) the
+model may use gets Skill, whatever else it was given. One whose skills
+are all only the user's, or can't be used, doesn't, though the user's
+`/name` still works. `CafTool::ALL` is the tools you choose
 from, so it has neither Skill nor anything else CAF adds itself.
 
 ## Read
@@ -235,7 +237,9 @@ and the skill's folder, a blank line, then its `SKILL.md`'s body, with
 `$ARGUMENTS` made `args` and `${SKILL_DIR}` its folder. The skill is read
 again for each call, so the model gets it as it is now.
 
-It's served to a chat with skills, and to no other, last of CAF's tools.
+It's served to a chat with a skill the model may use, and to no other,
+last of CAF's tools: one whose skills are all only the user's, or can't
+be used, isn't served it, though the user's `/name` still works.
 It never asks anyone, as all it does is read the app's skills, and it's
 read-only, of kind `Read`. Its title is *Use skill review*. A name the
 chat has no skill of, a skill that can't be used, one only the user may

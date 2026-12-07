@@ -107,7 +107,9 @@ Giving a chat tools while serving is off (`Relay::None`) is refused
 A chat may use every one of the app's
 [skills](~caf/concepts/giving-your-agent-skills) unless its `Tools` say
 otherwise (`Tools::with_skills`), and is served CAF's Skill tool if it has
-any, even with none of CAF's other tools. Whether it may read its project's
+one the model may use, even with none of CAF's other tools. One whose
+skills are all only the user's, or can't be used, isn't, though the
+user's `/name` still works. Whether it may read its project's
 skills is `OpenChat::trusting_project`, which only your program can say.
 Neither is saved: give them again as you restore it.
 

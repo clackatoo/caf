@@ -71,7 +71,9 @@ follows it looks and behaves like every other CAF app, which is the point.
   the chat, and the usage page.
 
 Each page links to its mock-up, live: an HTML page drawing every state, in
-dark and light, which you can click through. The pictures on these pages are
+dark and light, which you can click through (but for skills: the
+composer's skills menu, a message that ran a skill, and the Skill call
+aren't drawn yet). The pictures on these pages are
 taken from those mock-ups, in the dark theme. **Where the words on a page
 and a picture differ, the words are right.**
 

@@ -15,8 +15,8 @@ The composer is where the user writes to the agent. It sits at the foot of
 the chat, under the transcript, and it's also where anything waiting on the
 user appears: questions, and the agent banner when the agent isn't ready.
 
-[See the composer live](~attachments/caf-si-composer), every state, in dark
-and light.
+[See the composer live](~attachments/caf-si-composer), every state but the
+[skills menu](#skills), in dark and light.
 
 ![The composer while the agent works, with two messages waiting](composer-waiting.webp "The composer while a turn runs, with two messages waiting for it")
 
