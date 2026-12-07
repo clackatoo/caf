@@ -2310,7 +2310,7 @@
                         "value": "/review the docs"
                       }
                     ],
-                    "skill": "review"
+                    "skill": null
                   }
                 },
                 "life": {
@@ -2824,7 +2824,7 @@
             "change": {
               "type": "TurnSkill",
               "value": {
-                "turn": 19,
+                "turn": 30,
                 "skill": "review"
               }
             }

@@ -502,6 +502,8 @@ async fn a_choice_of_some_lists_those_found_and_those_missing() {
             ("gone", Some(SkillProblem::Missing)),
         ]
     );
+    // Found in no source, it comes from none.
+    assert_eq!(read[2].source, SkillSource::Nowhere);
     let none = Library::for_test(&skills).read(&dir.0, &SkillChoice::None, true);
     assert!(none.infos().is_empty());
 }
@@ -610,6 +612,26 @@ async fn embedded_skills_are_written_read_only_and_replaced_each_time() {
     left.sort();
     assert_eq!(left, ["app"]);
     std::fs::remove_dir_all(dir.path("tools")).unwrap();
+}
+
+#[tokio::test]
+async fn an_embedded_file_starting_with_a_shebang_is_written_runnable() {
+    let dir = Dir::new();
+    let root = dir.path("tools/skills/app");
+    let skills = Skills::new().embedded(
+        embedded("brand", "x", "Run ./scripts/check.sh.")
+            .text("scripts/check.sh", "#!/bin/sh\necho ran\n")
+            .text("scripts/plain.sh", "echo not run\n"),
+    );
+    Library::new(skills, root.clone()).write_embedded().unwrap();
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().mode() & 0o777;
+    assert_eq!(mode(&root.join("brand/scripts/check.sh")), 0o555);
+    assert_eq!(mode(&root.join("brand/scripts/plain.sh")), 0o444);
+    assert_eq!(mode(&root.join("brand/SKILL.md")), 0o444);
+    let ran = std::process::Command::new(root.join("brand/scripts/check.sh"))
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "ran\n");
 }
 
 #[tokio::test]

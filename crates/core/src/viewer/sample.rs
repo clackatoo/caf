@@ -579,9 +579,10 @@ fn changes() -> Vec<Change> {
     changes.push(Change::Archived(None));
     changes.push(Change::TurnAdded(turn(
         30,
+        // As typed: marked once its skill loads, below.
         Starter::User(UserMessage {
             parts: vec![Part::Text("/review the docs".into())],
-            skill: Some("review".into()),
+            skill: None,
         }),
         TurnLife::Waiting,
         open(700),
@@ -612,7 +613,7 @@ fn changes() -> Vec<Change> {
     );
     changes.extend([
         Change::TurnSkill {
-            turn: TurnId(19),
+            turn: TurnId(30),
             skill: "review".into(),
         },
         Change::TurnModel {
@@ -1068,6 +1069,40 @@ const CHANGED: &str = "version 1 of the viewer wire is no longer as samples/view
     says. What a version sends never changes: a change to version 1 needs a new version \
     (viewer::VERSIONS) with a sample of its own. Only while version 1 is unreleased may \
     `CAF_BLESS_SAMPLE=1 cargo test -p caf-core version_1` rewrite its sample";
+
+/// Every change in `samples/viewer/v1.json` fits the chat its picture
+/// shows, applied in order, as a viewer applies them: so an SDK can
+/// follow the sample through.
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test that reads the sample: the core itself still does no I/O"
+)]
+fn version_1s_changes_all_fit_its_picture() {
+    let kept = std::fs::read_to_string(path())
+        .unwrap_or_else(|error| panic!("samples/viewer/v1.json: {error}"));
+    let sample: Sample = serde_json::from_str(&kept).expect("the sample reads");
+    let mut chats = std::collections::BTreeMap::new();
+    let mut applied = 0;
+    for message in &sample.to_viewer {
+        match message {
+            ToViewer::Picture { chat, .. } => {
+                chats.insert(chat.id, chat.clone());
+            }
+            ToViewer::Changes { chat, changes } => {
+                let whole = chats.get_mut(chat).expect("a picture before its changes");
+                for numbered in changes {
+                    whole.apply(&numbered.change).unwrap_or_else(|mismatch| {
+                        panic!("change {} doesn't fit: {mismatch:?}", numbered.no.0)
+                    });
+                    applied += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(applied > 0, "the sample has changes");
+}
 
 /// `samples/viewer/v1.json` reads, and writes back as the same bytes:
 /// nothing in version 1 is written differently. It holds one of every
