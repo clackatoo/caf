@@ -470,12 +470,13 @@ What CAF says for each reason, with the agent's name in place of *Claude*:
 | `DidNotStop` | Claude didn't stop when asked, so CAF ended the turn and reconnected to Claude. |
 | `BadAnswer` | Claude's answer made no sense. |
 | `SettingNotApplied` | A setting chosen for this chat, such as a model, couldn't be applied, so CAF didn't send the message. The app's default, or else Claude's own, applies now: sending it again uses that. |
-| `SkillUnavailable` | The release skill couldn't be loaded, so CAF didn't send the message: it wasn't found. With the skill's name, and why, as below. |
+| `SkillUnavailable` | The release skill couldn't be loaded, so CAF didn't send the message: it can't be found. With the skill's name, and why, as below. |
 | `Other` | Claude reported an error. |
 
 Why a skill can't be used (its `SkillProblem`), after *can't be used:* or
 *couldn't be loaded, so CAF didn't send the message:*, and wherever an app
-lists the skills that can't be used:
+lists the skills that can't be used. They're the words CAF tells the model
+(`SkillProblem::words`), so the user and the agent read the same:
 
 | `SkillProblem` | The words |
 | --- | --- |
@@ -483,13 +484,13 @@ lists the skills that can't be used:
 | `NameMismatch` | its name isn't its folder's, `reviews`. |
 | `NoDescription` | it has no description. |
 | `DescriptionTooLong` | its description is longer than 1024 characters. |
-| `TooBig` | it's too big. |
-| `Unsupported` | it asks for `allowed-tools`, which CAF doesn't do. |
-| `ShellLines` | it runs shell commands as it's loaded, which CAF doesn't. |
-| `NumberedArguments` | it takes its arguments by number, which CAF doesn't. |
+| `TooBig` | it's too big: a SKILL.md may be at most 64 KiB, and a skill built into the app 16 MiB. |
+| `Unsupported` | it uses `allowed-tools`, which CAF doesn't support. |
+| `ShellLines` | it runs shell commands as it's loaded, which CAF doesn't support. |
+| `NumberedArguments` | it takes its arguments by number ($0, $ARGUMENTS[1]), which CAF doesn't support. |
 | `BadFrontmatter` | its frontmatter can't be read: and why, as CAF says. |
-| `Unreadable` | its SKILL.md couldn't be read: and why, as the system says. |
-| `Missing` | it wasn't found. |
+| `Unreadable` | its SKILL.md can't be read: and why, as the system says. |
+| `Missing` | it can't be found. |
 
 A reason the app doesn't know yet (a later CAF may add one) is shown as
 *It failed, for a reason this app doesn't know.* Apart from Send again

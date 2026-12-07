@@ -47,7 +47,7 @@ config.skills = Skills::new()
 
 | Source | What it is |
 | --- | --- |
-| `embedded` | A skill built into your program: its `SKILL.md` and any files beside it, by their paths in its folder. CAF writes them, read-only, to a folder of its own beside its tools folder (`ToolsConfig::folder`) each time it starts, replacing what was there, so the agent can read the files its `SKILL.md` points to. At most 16 MiB a skill. |
+| `embedded` | A skill built into your program: its `SKILL.md` and any files beside it, by their paths in its folder. CAF writes them, read-only, to a folder of its own in its tools folder (`ToolsConfig::folder`) each time it starts, replacing what was there, so the agent can read the files its `SKILL.md` points to. At most 16 MiB a skill. |
 | `folder` | A folder of skills on disk: each folder in it holding a `SKILL.md` is one. Read again for each chat, so a skill added there is seen by the next chat to open. A folder that isn't there has no skills. |
 | `personal` | The user's own, in `~/.agents/skills`, where other agents read them. |
 | `project` | The chat's project's, in `.agents/skills`, for a chat that [trusts its project](#trusting-a-project) only. |
@@ -201,7 +201,7 @@ can't. Never its instructions, nor its files.
 | To know a chat's skills | Use |
 | --- | --- |
 | In your program | `ChatHandle::skills`, as they were last read, or `Core::skills` on another runtime |
-| In a viewer | `ToViewer::Skills`, sent to every viewer each time a chat's are read; the TypeScript SDK keeps them, as `Connection.skills(chat)` and `onSkills` |
+| In a viewer | `ToViewer::Skills`, sent to every viewer as it connects, for each chat whose skills have been read, and each time a chat's are read; the TypeScript SDK keeps them, as `Connection.skills(chat)` and `onSkills` |
 | Before any chat, for a settings screen | `Caf::read_skills(folder, trust_project)`: what a chat in that folder would have |
 
 ## What the model sees

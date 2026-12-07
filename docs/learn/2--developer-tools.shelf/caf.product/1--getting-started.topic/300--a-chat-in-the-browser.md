@@ -287,8 +287,10 @@ show that. Its data is kept exactly as it was, and saved back unchanged.
 ### Skills
 
 A chat's [skills](~caf/concepts/giving-your-agent-skills) are what a
-composer offers as the user types `/`. CAF says them each time a chat's
-agent session opens, for every chat, watched or not:
+composer offers as the user types `/`. CAF says them as the link opens,
+after the agents and the saved chats, for every chat whose skills have
+been read, and again each time a chat's agent session opens, watched or
+not:
 
 ```ts
 caf.skills(chat); // undefined until CAF has said
