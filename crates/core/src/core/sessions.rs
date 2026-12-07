@@ -63,8 +63,8 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             .collect::<Option<Vec<_>>>()
             .ok_or(Refused::Unsendable)?;
         let app_tools = self.app_tools_given(open.tools.app)?;
+        let gave_skill = open.tools.caf.contains(&crate::tool::CafTool::Skill);
         let caf_tools = crate::tool::Tools::served(open.tools.caf, !app_tools.is_empty());
-        self.warn_no_skills(chat, &open.tools.skills, out);
         mcp_sent.extend(self.caf_server(chat, &caf_tools, &app_tools)?);
         check_instructions(open.instructions.as_deref())?;
         if !open.settings.iter().all(sendable) {
@@ -77,6 +77,7 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             report(out, Level::Warn, format!("chat {} is already open", chat.0));
             return Ok(());
         }
+        self.tell_of_skills(chat, (&open.tools.skills, gave_skill), out);
         // A numbered id, as recordings made before chats had UUIDs hold,
         // came from the counter every other id does.
         if let Ok(number) = u64::try_from(chat.0.as_u128()) {
