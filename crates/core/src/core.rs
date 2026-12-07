@@ -1150,8 +1150,12 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             HostCommand::Send {
                 chat,
                 turn,
-                message,
-            } => self.send_as(now, chat, turn, Starter::User(message), out),
+                mut message,
+            } => {
+                // Only CAF says a message ran a skill, never the app.
+                message.skill = None;
+                self.send_as(now, chat, turn, Starter::User(message), out)
+            }
             HostCommand::Notify { chat, turn, text } => {
                 self.send_as(now, chat, turn, Starter::Notice(text), out)
             }

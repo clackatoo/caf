@@ -194,7 +194,7 @@ export function skillProblemText(problem: DeepReadonly<SkillProblem>): string {
     case 'Missing':
       return "it wasn't found."
     default:
-      return `for a reason this viewer doesn't know (${tagOf(problem)}).`
+      return `a reason this viewer doesn't know (${tagOf(problem)}).`
   }
 }
 
