@@ -375,11 +375,11 @@ why, as [the transcript](~caf/standard-interface/transcript#a-message-that-ran-a
 shows.
 
 **Before CAF has said.** CAF says a chat's skills (`ToViewer::Skills`) as
-its agent session opens, and each time it opens again. Until then the
-menu has nothing to offer: a new chat's has nothing until its first
-message has opened it, and a viewer that connected after the chat's
-session opened hears of its skills only once it opens again. A message
-typed with `/name` meanwhile still runs the skill, as CAF decides.
+its agent session opens, each time it opens again, and to a viewer as it
+connects. Until then the menu has nothing to offer: a new or restored
+chat's has nothing until its first message has opened its session. A
+message typed with `/name` meanwhile still runs the skill: CAF decides
+once it has read them, just before the message goes to the agent.
 
 ## What the chat allows
 
