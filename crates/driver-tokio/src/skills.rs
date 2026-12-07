@@ -12,8 +12,13 @@
 //!   there: only for a chat that trusts its project, never through a
 //!   link, and only from folders and files that are the user's own.
 //! - **A skill is read again as it's loaded,** from where it was found
-//!   and nowhere else, so the agent gets it as it is now: changed, broken
-//!   or gone since.
+//!   and nowhere else, so the agent gets it as it is now: changed, broken,
+//!   fixed or gone since.
+//! - **Only `$ARGUMENTS`, `${SKILL_DIR}` and `${CLAUDE_SKILL_DIR}` are put
+//!   in.** A skill taking its arguments by number, `$ARGUMENTS[0]`, can't
+//!   be used, as CAF doesn't split them; a bare `$1` is left as it is,
+//!   only text, such as a price. Shell lines and numbered arguments in a
+//!   block of code, fenced or indented, are only examples.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
