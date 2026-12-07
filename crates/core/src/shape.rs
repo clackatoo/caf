@@ -934,7 +934,7 @@ pub(crate) fn every_type(s: &mut Samples) {
     s.both(&Tools::caf([CafTool::Edit]));
     let mut relay = command();
     relay.env.clear();
-    let serving = Serving::new(relay, "/run/user/1000/caf/app-1.sock", Key([7; 32]));
+    let serving = Serving::new(relay, "/run/user/1000/caf/app-1.sock", Key([7; 32])).with_skills();
     s.both(&serving);
     s.written(&Event::<crate::chat::NoAppItems>::Serving(serving), true);
     s.written(
