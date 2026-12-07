@@ -28,7 +28,10 @@ MessagePack with field names; TypeScript sends them as JSON.
    ends the link.
    Right after the welcome, CAF says where every agent stands (**Agents**):
    installed or not, signed in or not. It says so again, the whole list,
-   each time any of it changes.
+   each time any of it changes. Each time a chat's agent session opens,
+   CAF says the chat's [skills](~caf/concepts/giving-your-agent-skills)
+   (**Skills**), to every viewer, whether it watches the chat or not, so a
+   composer can offer them as the user types `/`.
 3. The viewer **watches** chats. For each, it gets the chat whole, then its
    changes as they happen, until the chat is put away or deleted, or CAF
    shuts down. Closing a chat that isn't saved only archives it, and its

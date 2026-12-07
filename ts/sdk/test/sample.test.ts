@@ -155,6 +155,14 @@ describe("version 1's sample", () => {
     expect(caf.saved).toStrictEqual(saved!.value);
   });
 
+  test("its skills, from every source and with every problem, are read as they are, for their chat", async () => {
+    const { caf, link } = await opened();
+    const [skills] = toViewer("Skills");
+    link.deliver(skills!);
+    expect(link.closed).toBe(false);
+    expect(caf.skills(skills!.value.chat)).toStrictEqual(skills!.value.skills);
+  });
+
   test("restoring is sent as CAF reads it", async () => {
     const { caf, link } = await opened();
     const expected = sample.from_viewer.filter((message) => message.type === "Restore");

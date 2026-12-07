@@ -4,6 +4,7 @@
   import { attempt } from './actions.ts'
   import Item from './Item.svelte'
   import { clock, fullTime, isoTime, took } from './time.ts'
+  import { skillCommand } from './slash.ts'
   import { jobNotice } from './tools.ts'
   import { errorText, failureText, lifeHint, lifeLabel, remedyText, shortId, tagOf } from './words.ts'
 
@@ -42,6 +43,9 @@
 
   /** For CAF's notice that a background job ended, what it said, in words: it's CAF's, not the app's. */
   const job = $derived(turn.starter.type === 'Notice' ? jobNotice(turn.starter.value) : null)
+  /** The skill the message ran, if it ran one, by typing `/name`: its text split there, or null if it doesn't start so. */
+  const skill = $derived(message?.skill ?? null)
+  const command = $derived(message === null || skill === null ? null : skillCommand(text(message), skill))
   const time = $derived(took(turn.window))
   let sending = $state(false)
   let problem = $state<string | null>(null)
@@ -53,6 +57,10 @@
     const error = await attempt(action)
     sending = false
     if (error !== null) problem = errorText(error)
+  }
+
+  function ranText(skill: string): string {
+    return `Ran the ${skill} skill: the agent was sent its instructions with this message`
   }
 
   function text(message: DeepReadonly<UserMessage>): string {
@@ -79,6 +87,7 @@
     {:else}
       <span class="starter">Started by something this viewer doesn't know ({tagOf(turn.starter)})</span>
     {/if}
+    {#if skill !== null && command === null}<span class="ran-skill" title={ranText(skill)}>Ran /{skill}</span>{/if}
     {#if turn.imported}<span class="history" title="Imported from the agent's own record: CAF didn't see it happen">History</span>{/if}
     <span class="life" title={lifeHint(turn.life)}>{lifeLabel(turn.life)}</span>
     {#if turn.model}
@@ -94,7 +103,9 @@
     {#if time !== null}<span class="took">{time}</span>{/if}
   </header>
 
-  {#if message !== null}
+  {#if message !== null && skill !== null && command !== null}
+    <div class="message">{command.before}<mark class="skill" title={ranText(skill)}>{command.command}</mark>{command.after}</div>
+  {:else if message !== null}
     <div class="message">{text(message)}</div>
   {:else if turn.starter.type === 'Notice' && job !== null}
     <div class="message notice job" title={turn.starter.value}><span class="hidden">{'Told the agent: '}</span>{job}</div>
@@ -184,6 +195,7 @@
   .starter.notice {
     color: var(--caf-caf);
   }
+  .ran-skill,
   .history {
     border: 1px solid var(--caf-border);
     border-radius: 999px;
@@ -245,6 +257,13 @@
     background: var(--caf-user);
     border-radius: 8px;
     padding: 0.55em 0.8em;
+  }
+  /* The /name that ran a skill: the accent, as what CAF acted on. */
+  .skill {
+    background: none;
+    color: var(--caf-accent);
+    font-family: var(--caf-mono);
+    font-weight: 600;
   }
   .message.notice {
     background: var(--caf-caf-bg);

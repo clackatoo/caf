@@ -10,6 +10,7 @@ import {
   type Item,
   type SavedChat,
   type Settings,
+  type SkillInfo,
   type Summary,
   type UsageQuery,
   type Turn,
@@ -343,6 +344,97 @@ describe("the list of chats", () => {
     first();
     link.deliver({ type: "Chats", value: [] });
     expect(calls).toBe(1);
+  });
+});
+
+describe("a chat's skills", () => {
+  const skill = (name: string, more: Partial<SkillInfo> = {}): SkillInfo => ({
+    name,
+    description: `The ${name} skill.`,
+    argument_hint: null,
+    user_invocable: true,
+    model_invocable: true,
+    source: { type: "Embedded" },
+    problem: null,
+    ...more,
+  });
+  const skills = (chat: string, list: unknown[]) => ({ type: "Skills", value: { chat, skills: list } }) as const;
+  const other = chatId(1100);
+
+  test("are unknown until CAF says", async () => {
+    const { caf } = await connected();
+    expect(caf.skills(CHAT)).toBeUndefined();
+  });
+
+  test("follow Skills, each chat's whole each time, until a listener stops", async () => {
+    const { caf, link } = await connected();
+    const heard: [string, unknown][] = [];
+    const stop = caf.onSkills((chat, skills) => heard.push([chat, skills]));
+    const first = [skill("review", { argument_hint: "[file]" }), skill("notes", { user_invocable: false })];
+    link.deliver(skills(CHAT, first));
+    link.deliver(skills(other, []));
+    expect(caf.skills(CHAT)).toStrictEqual(first);
+    expect(caf.skills(other)).toStrictEqual([]);
+    const next = [skill("review")];
+    link.deliver(skills(CHAT, next));
+    expect(caf.skills(CHAT)).toStrictEqual(next);
+    expect(heard).toStrictEqual([
+      [CHAT, first],
+      [other, []],
+      [CHAT, next],
+    ]);
+    stop();
+    link.deliver(skills(CHAT, []));
+    expect(caf.skills(CHAT)).toStrictEqual([]);
+    expect(heard).toHaveLength(3);
+    expect(link.closed).toBe(false);
+  });
+
+  test("are forgotten once their chat leaves the list of chats, but not before it's in it", async () => {
+    const { caf, link } = await connected();
+    const summary = (id: string) => ({ id, agent: "claude", cwd: "/a", label: null, shelf: null, archived: null });
+    // Read as its session opens, which may be told before the list is.
+    link.deliver(skills(other, [skill("review")]));
+    link.deliver({ type: "Chats", value: [summary(CHAT)] });
+    expect(caf.skills(other)).toStrictEqual([skill("review")]);
+    link.deliver({ type: "Chats", value: [summary(CHAT), summary(other)] });
+    link.deliver({ type: "Chats", value: [summary(CHAT)] });
+    expect(caf.skills(other)).toBeUndefined();
+  });
+
+  test("sources and problems of a later version come through as they are", async () => {
+    const { caf, link } = await connected();
+    const later = [
+      skill("remote", { source: { type: "Url", value: "https://example.com" } as unknown as SkillInfo["source"] }),
+      skill("odd", { problem: { type: "Haunted" } as unknown as SkillInfo["problem"] }),
+    ];
+    link.deliver(skills(CHAT, later));
+    expect(link.closed).toBe(false);
+    expect(caf.skills(CHAT)).toStrictEqual(later);
+  });
+
+  test.each([
+    ["no chat", { skills: [] }],
+    ["no list", { chat: CHAT }],
+    ["a skill with no name", { chat: CHAT, skills: [{ ...skill("a"), name: undefined }] }],
+    ["a skill whose hint is a number", { chat: CHAT, skills: [{ ...skill("a"), argument_hint: 3 }] }],
+    ["a skill that doesn't say whether the user may use it", { chat: CHAT, skills: [{ ...skill("a"), user_invocable: "yes" }] }],
+    ["a skill with no source", { chat: CHAT, skills: [{ ...skill("a"), source: null }] }],
+    ["a skill whose problem has no type", { chat: CHAT, skills: [{ ...skill("a"), problem: "BadName" }] }],
+  ])("Skills with %s ends the link", async (_, value) => {
+    const { link } = await connected();
+    link.deliver({ type: "Skills", value });
+    expect(link.closed).toBe(true);
+  });
+
+  test("the link ending stops every listener", async () => {
+    const { caf, link } = await connected();
+    let heard = 0;
+    caf.onSkills(() => void heard++);
+    caf.disconnect();
+    link.closed = false;
+    link.deliver(skills(CHAT, []));
+    expect(heard).toBe(0);
   });
 });
 

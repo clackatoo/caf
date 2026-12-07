@@ -109,7 +109,10 @@ let chat = caf.restore(RestoreChat::new(id, Shelf("project-x".into()))).await?;
 
 `restore` returns the chat's handle once it's loaded, with the same id it
 had. Give it its tools in `RestoreChat::mcp_servers`, as you would to a new
-chat. The shelf needn't have been listed.
+chat, and its [skills](~caf/concepts/giving-your-agent-skills) and whether
+it trusts its project in `RestoreChat::tools` and
+`RestoreChat::trusting_project`: they aren't saved. The shelf needn't have
+been listed.
 
 **Restoring is lazy.** A restored chat is `Idle`: no agent is started until
 a message is sent. Then CAF carries on the agent's session: resumed where
@@ -377,3 +380,7 @@ one CAF serves it, whole: every time that session is carried on, until the
 chat starts a new one. The user isn't told then, as there's nothing to say
 what changed; CAF remembers what it served from that restore on, and tells
 them of what changes after.
+
+Version 10 keeps the skill a message ran, when the user started it with
+`/name` (`UserMessage::skill`), so a restored transcript marks it as it
+did. An older save's messages ran none.
