@@ -4,4 +4,4 @@
  * Where a skill came from. Each that's on disk holds the skill's own
  * folder.
  */
-export type SkillSource = { "type": "Embedded" } | { "type": "Folder", "value": string } | { "type": "Personal", "value": string } | { "type": "Project", "value": string };
+export type SkillSource = { "type": "Embedded" } | { "type": "Folder", "value": string } | { "type": "Personal", "value": string } | { "type": "Project", "value": string } | { "type": "Nowhere" };

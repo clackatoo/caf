@@ -178,6 +178,9 @@ pub enum SkillSource {
     /// chat that trusts its project
     /// ([`OpenChat::trust_project`](crate::OpenChat::trust_project)).
     Project(PathBuf),
+    /// Nowhere: named by [`SkillChoice::Only`] but found in no source, for
+    /// a skill whose problem is [`Missing`](SkillProblem::Missing).
+    Nowhere,
 }
 
 /// Why a skill can't be used.

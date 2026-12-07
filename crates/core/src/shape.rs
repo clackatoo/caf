@@ -711,6 +711,7 @@ fn skills(s: &mut Samples) {
     s.both(&review);
     s.both(&broken);
     s.both(&SkillSource::Folder("/opt/app/skills/release".into()));
+    s.both(&SkillSource::Nowhere);
     s.both(&SkillProblem::Unsupported("allowed-tools".into()));
     s.both(&SkillChoice::only(["review"]));
     s.both(&SkillChoice::None);
