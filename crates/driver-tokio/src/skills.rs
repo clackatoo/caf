@@ -167,7 +167,10 @@ impl EmbeddedSkill {
     }
 
     /// With the file at `path` within its folder, such as `SKILL.md` or
-    /// `scripts/check.sh`, holding `bytes`. A path that isn't relative,
+    /// `scripts/check.sh`, holding `bytes`. It's written read-only; one
+    /// whose bytes start with `#!`, a script, is written runnable too, so
+    /// the skill's instructions can run it by its path, such as
+    /// `./scripts/check.sh`. A path that isn't relative,
     /// or climbs out of the folder with `..`, makes the skill one that
     /// can't be used; so does the files coming to more than
     /// [`MOST_EMBEDDED_SKILL`](caf_core::skill::MOST_EMBEDDED_SKILL). The
@@ -479,9 +482,17 @@ impl Library {
                     .mode(0o600)
                     .open(&path)?
                     .write_all(bytes)?;
+                // A script stays runnable, as a skill's instructions run
+                // it by its path.
+                let mode = if bytes.starts_with(b"#!") {
+                    0o555
+                } else {
+                    0o444
+                };
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))?;
             }
         }
-        read_only(folder)
+        open_folders(folder)
     }
 }
 
@@ -1093,18 +1104,16 @@ fn owned(meta: &Metadata) -> bool {
     meta.uid() == rustix::process::geteuid().as_raw()
 }
 
-/// Makes every file in `path`, or it, read-only (444), and every folder
-/// the user's to change (755), so anything can remove them.
-fn read_only(path: &Path) -> io::Result<()> {
-    let meta = std::fs::symlink_metadata(path)?;
-    if meta.is_dir() {
-        for entry in std::fs::read_dir(path)? {
-            read_only(&entry?.path())?;
+/// Makes `folder`, and every folder in it, the user's to change and
+/// everyone's to read (755), so anything can remove what's in them.
+fn open_folders(folder: &Path) -> io::Result<()> {
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            open_folders(&entry.path())?;
         }
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-    } else {
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o444))
     }
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755))
 }
 
 /// Removes `path`, whatever it is, a read-only folder included, if it's
