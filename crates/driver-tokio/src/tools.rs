@@ -43,7 +43,7 @@ use serde::Deserialize;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::UnixListener;
 use tokio::net::unix::OwnedWriteHalf;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{Instant, Sleep};
 
@@ -51,7 +51,7 @@ use crate::app_tools::{AppTools, BoxFuture, Done, Erased};
 use crate::files::DiskFiles;
 use crate::pty::PtyCommands;
 use crate::runner::CafRunner;
-use crate::skills::{By, Catalogue, Library, Skills, refusal};
+use crate::skills::{By, Catalogue, Library, Skills, refusal, remove_all};
 
 /// How the app serves CAF's tools, and its own: [`Config::tools`](crate::Config::tools).
 #[non_exhaustive]
@@ -521,6 +521,9 @@ pub(crate) struct ToolsDriver<A: AppItem = NoAppItems> {
     /// How long a read of a chat's skills may take, from when it's asked
     /// for.
     read_within: Duration,
+    /// Whether the embedded skills have been written, as the driver
+    /// started: each read waits for it.
+    written: watch::Receiver<bool>,
 }
 
 /// A read or load of skills, done.
@@ -785,6 +788,7 @@ impl<A: AppItem> ToolsDriver<A> {
             reading: HashMap::new(),
             skill_work: JoinSet::new(),
             read_within: Timers::default().skills_read,
+            written: watch::channel(true).1,
         }
     }
 
@@ -792,26 +796,31 @@ impl<A: AppItem> ToolsDriver<A> {
     /// chat's read stopping a little before the core gives up waiting for
     /// it, `read_within` after it's asked for. Its embedded skills are
     /// written, read-only, to `skills/<app>` in the tools' folder,
-    /// replacing what was there, if tools are served, on a blocking thread
-    /// of the runtime this is called on: otherwise no model can read them,
-    /// and they're named as they would be in the default folder.
+    /// replacing what was there, or that folder is removed if it has none,
+    /// if tools are served: on a blocking thread of the runtime this is
+    /// called on, which every chat's read waits for, so no chat is pointed
+    /// to files not yet written. With no tools served, no model can read
+    /// them, so they're named as they would be in the default folder.
     pub(crate) fn with_skills(&mut self, skills: Skills, app: &str, read_within: Duration) {
         let tools = self.folder.clone().unwrap_or_else(default_folder);
-        let library = Arc::new(Library::new(
-            skills,
-            tools.join("skills").join(file_name(app)),
-        ));
-        if self.folder.is_some() && library.has_embedded() {
+        let root = tools.join("skills").join(file_name(app));
+        let library = Arc::new(Library::new(skills, root.clone()));
+        if self.folder.is_some() {
+            let (done, written) = watch::channel(false);
             let writing = Arc::clone(&library);
             let write = move || {
-                if let Err(error) = writing.write_embedded() {
+                if !writing.has_embedded() {
+                    remove_all(&root);
+                } else if let Err(error) = writing.write_embedded() {
                     log::warn!(target: "caf", "the app's skills couldn't be written to its folder in {}: {error}", tools.display());
                 }
+                done.send_replace(true);
             };
             match tokio::runtime::Handle::try_current() {
                 Ok(runtime) => drop(runtime.spawn_blocking(write)),
                 Err(_) => write(),
             }
+            self.written = written;
         }
         self.library = library;
         // So what's read in time reaches the core in time.
@@ -1154,10 +1163,14 @@ impl<A: AppItem> ToolsDriver<A> {
                 self.reading.insert(chat, request);
                 let library = Arc::clone(&self.library);
                 let by = std::time::Instant::now() + self.read_within;
-                let read = tokio::task::spawn_blocking(move || {
-                    library.read_until(&cwd, &choice, trust_project, Some(by))
-                });
+                let mut written = self.written.clone();
                 self.skill_work.spawn(async move {
+                    // Whether or not writing them worked, or the writer
+                    // panicked.
+                    let _ = written.wait_for(|done| *done).await;
+                    let read = tokio::task::spawn_blocking(move || {
+                        library.read_until(&cwd, &choice, trust_project, Some(by))
+                    });
                     let read = read.await.map_err(|_| {
                         log::warn!(target: "caf", "reading chat {}'s skills panicked", chat.0);
                         "reading them failed unexpectedly".to_owned()
@@ -2922,7 +2935,7 @@ mod tests {
     use tokio::net::unix::OwnedReadHalf;
     use tokio::sync::oneshot;
 
-    use caf_core::skill::{SkillChoice, SkillInfo};
+    use caf_core::skill::{MOST_EMBEDDED_SKILL, SkillChoice, SkillInfo};
 
     use super::*;
     use crate::skills::EmbeddedSkill;
@@ -5971,5 +5984,53 @@ mod tests {
                 )
             }
         );
+    }
+
+    #[tokio::test]
+    async fn a_chats_skills_are_answered_only_once_the_embedded_ones_are_written() {
+        // Big enough to take a while to write.
+        let skill = EmbeddedSkill::new("brand")
+            .text(
+                "SKILL.md",
+                "---\nname: brand\ndescription: House style.\n---\nUse it.\n",
+            )
+            .file("big.bin", vec![7; MOST_EMBEDDED_SKILL - 4096]);
+        let mut h = harness_skills(Skills::new().embedded(skill));
+        let folder = h._dir.0.join("skills/test/brand");
+        read_skills(&mut h, CHAT, 1, SkillChoice::All)
+            .await
+            .unwrap();
+        let written = std::fs::metadata(folder.join("big.bin")).map(|meta| meta.len());
+        assert_eq!(written.ok(), Some((MOST_EMBEDDED_SKILL - 4096) as u64));
+    }
+
+    #[tokio::test]
+    async fn an_app_with_no_embedded_skills_has_its_old_folder_removed() {
+        let dir = Dir::new();
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&dir.0)
+            .unwrap();
+        for left in ["skills/test/brand", "skills/other/kept"] {
+            std::fs::create_dir_all(dir.0.join(left)).unwrap();
+        }
+        let config: ToolsConfig = ToolsConfig {
+            folder: Some(dir.0.clone()),
+            ..ToolsConfig::default()
+        };
+        let (mut driver, _) =
+            ToolsDriver::listen(config, SpawnCommand::new("/bin/false"), "test").unwrap();
+        driver.with_skills(Skills::new(), "test", Timers::default().skills_read);
+        let removed = tokio::time::timeout(Duration::from_secs(10), async {
+            while dir.0.join("skills/test").exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        assert!(removed.await.is_ok(), "the app's old folder was removed");
+        assert!(
+            dir.0.join("skills/other/kept").exists(),
+            "another app's is kept"
+        );
+        driver.finish().await;
     }
 }
