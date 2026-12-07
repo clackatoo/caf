@@ -584,8 +584,9 @@ async fn embedded_skills_are_written_read_only_and_replaced_each_time() {
     let mode = |path: &Path| std::fs::metadata(path).unwrap().mode() & 0o777;
     assert_eq!(mode(&root.join("brand/SKILL.md")), 0o444);
     assert_eq!(mode(&root.join("brand/scripts/check.sh")), 0o444);
-    assert_eq!(mode(&root.join("brand/scripts")), 0o555);
-    assert_eq!(mode(&root.join("brand")), 0o555);
+    // Its folders stay the user's to change, so anything can remove them.
+    assert_eq!(mode(&root.join("brand/scripts")), 0o755);
+    assert_eq!(mode(&root.join("brand")), 0o755);
 
     // The next start's replace them whole: what's gone from the app is
     // gone from the folder.
@@ -608,6 +609,7 @@ async fn embedded_skills_are_written_read_only_and_replaced_each_time() {
         .collect();
     left.sort();
     assert_eq!(left, ["app"]);
+    std::fs::remove_dir_all(dir.path("tools")).unwrap();
 }
 
 #[tokio::test]

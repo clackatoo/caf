@@ -412,8 +412,9 @@ impl Library {
         walk.done()
     }
 
-    /// Writes the embedded skills to their folder, read-only, replacing
-    /// what was there: through a new folder beside it, swapped in whole.
+    /// Writes the embedded skills to their folder, their files read-only,
+    /// replacing what was there: through a new folder beside it, swapped
+    /// in whole.
     /// One whose name or files would land outside its folder, or which
     /// is too big, isn't written. Blocks.
     pub(crate) fn write_embedded(&self) -> io::Result<()> {
@@ -1092,14 +1093,15 @@ fn owned(meta: &Metadata) -> bool {
     meta.uid() == rustix::process::geteuid().as_raw()
 }
 
-/// Makes everything in `path`, and it, read-only: files 444, folders 555.
+/// Makes every file in `path`, or it, read-only (444), and every folder
+/// the user's to change (755), so anything can remove them.
 fn read_only(path: &Path) -> io::Result<()> {
     let meta = std::fs::symlink_metadata(path)?;
     if meta.is_dir() {
         for entry in std::fs::read_dir(path)? {
             read_only(&entry?.path())?;
         }
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o555))
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
     } else {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o444))
     }
