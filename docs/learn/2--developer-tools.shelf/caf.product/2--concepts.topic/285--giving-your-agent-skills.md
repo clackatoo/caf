@@ -169,7 +169,7 @@ it. The model is never told of it, and using it is refused.
 | `TooBig` | Its `SKILL.md` is bigger than 64 KiB, or, embedded, its files come to more than 16 MiB. |
 | `Unsupported(field)` | It asks for something CAF doesn't do, by one of these fields: `allowed-tools`, `disallowed-tools`, `model`, `effort`, `context`, `agent`, `hooks`, `background`, `shell` or `paths`. |
 | `ShellLines` | It runs shell commands as it's loaded: a line `` !`command` ``, or a block fenced with ```` ```! ````. |
-| `NumberedArguments` | It takes its arguments by number, `$0`, `$1` or `$ARGUMENTS[1]`: CAF gives them whole. |
+| `NumberedArguments` | It takes its arguments by number, `$ARGUMENTS[1]`: CAF gives them whole. A bare `$1` isn't one: it's left as it is, as text. |
 | `BadFrontmatter(why)` | Its frontmatter isn't YAML CAF can read. |
 | `Unreadable(why)` | Its `SKILL.md` couldn't be read. |
 | `Missing` | It's named by `SkillChoice::Only`, and is in no source: its source is `SkillSource::Nowhere`. |

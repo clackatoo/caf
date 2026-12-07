@@ -225,7 +225,7 @@ describe('why a skill can\'t be used', () => {
       [{ type: 'TooBig' }, "it's too big: a SKILL.md may be at most 64 KiB, and a skill built into the app 16 MiB."],
       [{ type: 'Unsupported', value: 'allowed-tools' }, "it uses `allowed-tools`, which CAF doesn't support."],
       [{ type: 'ShellLines' }, "it runs shell commands as it's loaded, which CAF doesn't support."],
-      [{ type: 'NumberedArguments' }, "it takes its arguments by number ($0, $ARGUMENTS[1]), which CAF doesn't support."],
+      [{ type: 'NumberedArguments' }, "it takes its arguments by number ($ARGUMENTS[N]), which CAF doesn't support."],
       [{ type: 'BadFrontmatter', value: 'mapping values are not allowed here' }, "its frontmatter can't be read: mapping values are not allowed here."],
       [{ type: 'Unreadable', value: 'Permission denied (os error 13)' }, "its SKILL.md can't be read: Permission denied (os error 13)."],
       [{ type: 'Missing' }, "it can't be found."],

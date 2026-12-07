@@ -487,7 +487,7 @@ lists the skills that can't be used. They're the words CAF tells the model
 | `TooBig` | it's too big: a SKILL.md may be at most 64 KiB, and a skill built into the app 16 MiB. |
 | `Unsupported` | it uses `allowed-tools`, which CAF doesn't support. |
 | `ShellLines` | it runs shell commands as it's loaded, which CAF doesn't support. |
-| `NumberedArguments` | it takes its arguments by number ($0, $ARGUMENTS[1]), which CAF doesn't support. |
+| `NumberedArguments` | it takes its arguments by number ($ARGUMENTS[N]), which CAF doesn't support. |
 | `BadFrontmatter` | its frontmatter can't be read: and why, as CAF says. |
 | `Unreadable` | its SKILL.md can't be read: and why, as the system says. |
 | `Missing` | it can't be found. |

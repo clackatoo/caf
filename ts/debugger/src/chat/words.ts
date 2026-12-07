@@ -189,7 +189,7 @@ export function skillProblemText(problem: DeepReadonly<SkillProblem>): string {
     case 'ShellLines':
       return "it runs shell commands as it's loaded, which CAF doesn't support."
     case 'NumberedArguments':
-      return "it takes its arguments by number ($0, $ARGUMENTS[1]), which CAF doesn't support."
+      return "it takes its arguments by number ($ARGUMENTS[N]), which CAF doesn't support."
     case 'BadFrontmatter':
       return `its frontmatter can't be read: ${problem.value}.`
     case 'Unreadable':
