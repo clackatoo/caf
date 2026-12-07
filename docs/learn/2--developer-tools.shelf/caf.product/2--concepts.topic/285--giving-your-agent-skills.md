@@ -172,7 +172,7 @@ it. The model is never told of it, and using it is refused.
 | `NumberedArguments` | It takes its arguments by number, `$0`, `$1` or `$ARGUMENTS[1]`: CAF gives them whole. |
 | `BadFrontmatter(why)` | Its frontmatter isn't YAML CAF can read. |
 | `Unreadable(why)` | Its `SKILL.md` couldn't be read. |
-| `Missing` | It's named by `SkillChoice::Only`, and is in no source. |
+| `Missing` | It's named by `SkillChoice::Only`, and is in no source: its source is `SkillSource::Nowhere`. |
 
 **Limits.** A chat has at most 256 skills, 128 of them from its project,
 and CAF looks in at most 2,048 folders finding them, in order of their
@@ -262,10 +262,13 @@ Cut release 2.4.0.
 ...
 ```
 
-The message is kept as the user typed it, and marked with the skill it
-ran: `UserMessage::skill`. Only CAF sets it: one your program or a viewer
-sets is cleared. It's saved with the chat, so a transcript marks the
-message the same after a restore.
+CAF decides whether a message runs a skill just before it goes to the
+agent, once the session's skills have been read, so a restored chat's
+first message can run one too. The message is kept as the user typed it,
+and marked with the skill it ran once the skill has loaded
+(`Change::TurnSkill`, setting `UserMessage::skill`). Only CAF sets it: one
+your program or a viewer sets is cleared. It's saved with the chat, so a
+transcript marks the message the same after a restore.
 
 A `/word` that isn't one of the chat's skills, or is one only the model
 may use, is sent as it is, as plain text: the user may mean a path.

@@ -168,7 +168,8 @@ answer shows what it made of them. A `/word` CAF didn't run, as it's no
 skill of the chat's, is drawn as plain text, as it was sent.
 
 If the skill couldn't be loaded as the message went, as it was deleted or
-can no longer be used, CAF sent nothing, and the turn fails, saying which
+can no longer be used, CAF sent nothing, the message isn't marked, and the
+turn fails, saying which
 skill and why (`FailureReason::SkillUnavailable`, see
 [Failing](#failing)). Such a turn never reached the agent, so its line has
 no model and no time taken.
@@ -692,7 +693,7 @@ Everything else is calm.
 | A tool's line | `ToolCall.title`, as given; its `kind` (`ToolKind`) for the icon and the chip; its `status` (`ToolStatus::Pending`, `Asking`, `Running`, `Done`, `Failed`, `Refused` or `Cancelled`); and its `Item.window`. It's *Stopping…* while `status` is `Running` and `stopped_by` is set. |
 | Background | `ToolCall.job`, the job's number (`JobId`), set once the call went on after the agent was answered (`ToolEvent::Detached`). It's *Background* while `status` is `Running`. A TaskStop's `action` is `Action::Stop`, with the `job`. |
 | A Skill | A call whose `action` is `Action::UseSkill`, with the `skill` the model named; its `origin` is `Origin::Caf` with `CafTool::Skill`, and its `kind` is `Read`. |
-| A message that ran a skill | `UserMessage.skill`, the skill's name, set by CAF alone; the message's text is as the user typed it. |
+| A message that ran a skill | `UserMessage.skill`, the skill's name, set by CAF alone, by `Change::TurnSkill` once the skill has loaded, just before the message goes to the agent; the message's text is as the user typed it. |
 | Who decided | `ToolCall.decision`: `Decision::Allowed` or `Refused`, each with its `DecidedBy` (`User`, or `Policy` with its `reason`). |
 | A tool, opened | `ToolCall.result`, a list of `Piece`s: `Text` (its `cut`, a `Cut`), `Diff`, `Output`, `Image`, `Link` and `Unknown` (its `cut`: if CAF kept only the start of its data, `raw` is the start of its JSON, as a string). Then `ToolCall.locations` (and `locations_cut`), and `ToolCall.input` (and `input_cut`). |
 | An edit's diff and counts | A `Piece::Diff`: its `path`, `new_file`, `added`, `removed`, its `hunks`, each a list of `DiffLine`s (`change`, `old`, `new`, `text`), and `more`, the hunks not kept. |

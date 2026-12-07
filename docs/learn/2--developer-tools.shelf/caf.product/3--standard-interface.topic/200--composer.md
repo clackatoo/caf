@@ -498,4 +498,4 @@ While the [skills menu](#skills) is open, **↑** and **↓** move in it,
 | **Learn them now** | The viewer's `agents` right; `Core::learn_settings`. |
 | The agent banner | The agent's status, as [Agents](~caf/standard-interface/agents) describes. |
 | The skills menu | `ToViewer::Skills`, each time a chat's are read: each `SkillInfo`'s `name`, `argument_hint` and `description`, offered if `user_invocable` and its `problem` is none. The TypeScript SDK keeps them: `Connection.skills(chat)`, `onSkills`. |
-| Running a skill | Sending the message as typed, `Part::Text`: CAF finds the `/name`, and marks the message with it (`UserMessage.skill`). |
+| Running a skill | Sending the message as typed, `Part::Text`: CAF finds the `/name` just before the message goes to the agent, and marks the message with it once the skill has loaded (`Change::TurnSkill`, setting `UserMessage.skill`). |
