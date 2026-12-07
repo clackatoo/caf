@@ -65,8 +65,8 @@
 //! ([`Limits::kept_changes`](caf_core::host::Limits::kept_changes)). A
 //! watch further behind than that gets the whole chat again.
 
-use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{BufWriter, Write};
@@ -84,7 +84,7 @@ use caf_core::chat::UserMessage;
 use caf_core::directive::{
     Level, PolicyDirective, StorageDirective, TimerDirective, UsageDirective, ViewerDirective,
 };
-use caf_core::event::{AgentEvent, HostCommand, PolicyAnswer, StorageEvent};
+use caf_core::event::{AgentEvent, HostCommand, PolicyAnswer, Serving, SkillEvent, StorageEvent};
 use caf_core::ids::{AgentName, ChangeNo};
 use caf_core::question::Answer;
 use caf_core::save::{CannotRestore, RestoreChat, SavedChat, SavedState};
@@ -322,6 +322,8 @@ struct Common<A: AppItem> {
     run: Arc<str>,
     /// The app's skills: see [`Caf::read_skills`].
     skills: Arc<Library>,
+    /// Each loaded chat's skills, as last read: see [`SkillsWatch`].
+    read: watch::Receiver<ChatsSkills>,
 }
 
 impl<A: AppItem> Clone for Common<A> {
@@ -335,6 +337,7 @@ impl<A: AppItem> Clone for Common<A> {
             saved: self.saved.clone(),
             run: Arc::clone(&self.run),
             skills: Arc::clone(&self.skills),
+            read: self.read.clone(),
         }
     }
 }
@@ -388,6 +391,16 @@ impl<A: AppItem, D: AppData> WeakCaf<A, D> {
         SavedWatch {
             list: self.shared.saved.clone(),
             first: true,
+        }
+    }
+
+    /// A watch on each loaded chat's skills, for a viewer.
+    pub(crate) fn watch_skills(&self) -> SkillsWatch {
+        SkillsWatch {
+            read: self.shared.read.clone(),
+            first: true,
+            sent: HashMap::new(),
+            due: VecDeque::new(),
         }
     }
 
@@ -667,6 +680,12 @@ impl<A: AppItem, D: AppData> Caf<A, D> {
         // First, so nothing is started if it fails.
         let (mut tools, serving) =
             ToolsDriver::start(std::mem::take(&mut config.tools), &config.host.name)?;
+        // The core reads a chat's skills only if there are places to find
+        // them.
+        let serving = match config.skills.is_empty() {
+            true => serving,
+            false => serving.map(Serving::with_skills),
+        };
         tools.with_skills(std::mem::take(&mut config.skills), &config.host.name);
         let skills = tools.library();
         let recorder = (config.record.as_ref())
@@ -695,6 +714,7 @@ impl<A: AppItem, D: AppData> Caf<A, D> {
         let core = Core::new(config.host, config.agents);
         let (told, statuses) = watch::channel(core.agents());
         let (listed, saved) = watch::channel(None);
+        let (chats_skills, read) = watch::channel(ChatsSkills::default());
         let mut task = Task {
             core,
             agents: AgentDriver::new(config.agent_limits),
@@ -717,6 +737,8 @@ impl<A: AppItem, D: AppData> Caf<A, D> {
             open,
             statuses: told,
             listed,
+            chats_skills,
+            skills_read: 0,
             shelves: Vec::new(),
             restores: Restores::default(),
             put_away: HashMap::new(),
@@ -748,6 +770,7 @@ impl<A: AppItem, D: AppData> Caf<A, D> {
                 saved,
                 run: new_run().into(),
                 skills,
+                read,
             },
         };
         Ok((caf, Running { task }))
@@ -1386,6 +1409,73 @@ impl ChatsWatch {
     }
 }
 
+/// Each loaded chat's skills, as last read, each with the number of the
+/// read that gave them, which is new each time any chat's are read.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ChatsSkills(HashMap<ChatId, (u64, Arc<[SkillInfo]>)>);
+
+/// A watch on each loaded chat's skills, for a viewer: each chat's, each
+/// time they're read, even if they're as they were.
+pub(crate) struct SkillsWatch {
+    read: watch::Receiver<ChatsSkills>,
+    /// It hasn't looked yet.
+    first: bool,
+    /// The read each chat's skills that were given came from.
+    sent: HashMap<ChatId, u64>,
+    /// The chats whose skills were read since they were last given, and
+    /// their skills, to give next.
+    due: VecDeque<(ChatId, Arc<[SkillInfo]>)>,
+}
+
+impl SkillsWatch {
+    /// The skills of every chat whose skills have been read, as they're
+    /// known now: for a viewer just welcomed.
+    pub(crate) fn now(&mut self) -> Vec<(ChatId, Arc<[SkillInfo]>)> {
+        if self.first {
+            self.first = false;
+            self.take();
+        }
+        self.due.drain(..).collect()
+    }
+
+    /// The next chat whose skills were read, and its skills, in the order
+    /// of the reads. If a chat's are read more than once between calls,
+    /// only the latest is given. `None` once CAF has shut down.
+    ///
+    /// Cancel-safe: dropped before it resolves, it loses nothing.
+    pub(crate) async fn next(&mut self) -> Option<(ChatId, Arc<[SkillInfo]>)> {
+        if self.first {
+            self.first = false;
+            self.take();
+        }
+        loop {
+            if let Some(due) = self.due.pop_front() {
+                return Some(due);
+            }
+            self.read.changed().await.ok()?;
+            self.take();
+        }
+    }
+
+    /// Queues the chats whose skills were read since they were last
+    /// given, forgetting those no longer loaded.
+    fn take(&mut self) {
+        let read = self.read.borrow_and_update();
+        self.sent.retain(|chat, _| read.0.contains_key(chat));
+        self.due.retain(|(chat, _)| read.0.contains_key(chat));
+        let mut new: Vec<_> = (read.0.iter())
+            .filter(|(chat, (no, _))| self.sent.get(chat) != Some(no))
+            .map(|(chat, (no, skills))| (*no, *chat, Arc::clone(skills)))
+            .collect();
+        new.sort_unstable_by_key(|(no, _, _)| *no);
+        for (no, chat, skills) in new {
+            self.sent.insert(chat, no);
+            self.due.retain(|(each, _)| *each != chat);
+            self.due.push_back((chat, skills));
+        }
+    }
+}
+
 /// What a watch gets.
 #[non_exhaustive]
 #[derive(Clone, Debug)]
@@ -1863,6 +1953,11 @@ struct Task<A: AppItem, D: AppData> {
     /// The saved chats on every shelf listed, for [`SavedWatch`]es.
     /// Dropped as the task ends.
     listed: watch::Sender<Option<Vec<SavedChat>>>,
+    /// Each loaded chat's skills, as last read, for [`SkillsWatch`]es.
+    /// Dropped as the task ends.
+    chats_skills: watch::Sender<ChatsSkills>,
+    /// How many times any chat's skills have been read.
+    skills_read: u64,
     /// The shelves the host has listed, in the order it first did.
     shelves: Vec<Shelf>,
     /// The restores the host waits for.
@@ -1920,12 +2015,19 @@ impl<A: AppItem, D: AppData> Task<A, D> {
                 (ticket, event) = self.storage.next() => self.stored(ticket, event),
                 report = self.usage.next() => self.usage_report(report),
                 report = self.tools.next() => {
+                    let read = match &report {
+                        ToolsReport::Skills { chat, event: SkillEvent::Read { .. } } => Some(*chat),
+                        _ => None,
+                    };
                     self.give(match report {
                         ToolsReport::Tool { call, event } => Event::Tool { call, event },
                         ToolsReport::Relay { chat, change } => Event::Relay { chat, change },
                         ToolsReport::Skills { chat, event } => Event::Skills { chat, event },
                     });
                     self.tools.taken();
+                    if let Some(chat) = read {
+                        self.tell_skills(chat);
+                    }
                 }
                 () = self.timers.woken() => self.give(Event::Woken),
                 Some(decided) = self.deciding.join_next_with_id() => self.decided(decided),
@@ -2438,6 +2540,11 @@ impl<A: AppItem, D: AppData> Task<A, D> {
     fn tell_lists(&mut self) {
         self.lists_due = false;
         self.tell_chats();
+        // A chat let go has no skills to load, whether it was served or not.
+        let open = self.open.borrow();
+        self.tools
+            .keep_skills(|chat| open.iter().any(|each| each.id == chat));
+        drop(open);
         self.tell_saved();
         // A chat put away or deleted is gone from the core, with no change
         // to say so: its watches are woken, find it gone, and end, with how
@@ -2519,10 +2626,31 @@ impl<A: AppItem, D: AppData> Task<A, D> {
         });
     }
 
+    /// Tells the [`SkillsWatch`]es `chat`'s skills, which were just read:
+    /// as the core keeps them, so a read it ignored, as it came late, is
+    /// given as the skills it has.
+    fn tell_skills(&mut self, chat: ChatId) {
+        let Some(skills) = self.core.skills(chat) else {
+            return;
+        };
+        let skills: Arc<[SkillInfo]> = skills.into();
+        self.skills_read += 1;
+        let no = self.skills_read;
+        self.chats_skills.send_modify(|read| {
+            read.0.insert(chat, (no, skills));
+        });
+    }
+
     /// Tells the [`ChatsWatch`]es which chats are loaded, with each one's
     /// label and shelf, and when it was archived if it is, if that changed.
     fn tell_chats(&self) {
         let open = self.core.summaries();
+        // A chat let go has no skills to tell of.
+        self.chats_skills.send_if_modified(|read| {
+            let was = read.0.len();
+            (read.0).retain(|chat, _| open.iter().any(|each| each.id == *chat));
+            read.0.len() != was
+        });
         self.open.send_if_modified(|was| {
             let changed = *was != open;
             if changed {
@@ -3392,5 +3520,76 @@ mod tests {
         assert_eq!(kept, 0, "nothing is kept for a watch once it's dropped");
         caf.shutdown().await;
         running.await;
+    }
+
+    /// A watch on what `read` holds, as a viewer's.
+    fn skills_watch(read: &watch::Sender<ChatsSkills>) -> SkillsWatch {
+        SkillsWatch {
+            read: read.subscribe(),
+            first: true,
+            sent: HashMap::new(),
+            due: VecDeque::new(),
+        }
+    }
+
+    /// Says chat `chat`'s skills were read, as read number `no`, holding
+    /// `names`.
+    fn read_as(read: &watch::Sender<ChatsSkills>, chat: u64, no: u64, names: &[&str]) {
+        let skills: Arc<[SkillInfo]> = (names.iter())
+            .map(|name| SkillInfo::new(*name, "x", caf_core::skill::SkillSource::Embedded))
+            .collect();
+        read.send_modify(|read| {
+            read.0.insert(ChatId::from_number(chat), (no, skills));
+        });
+    }
+
+    fn names(given: &(ChatId, Arc<[SkillInfo]>)) -> (ChatId, Vec<&str>) {
+        (
+            given.0,
+            given.1.iter().map(|skill| skill.name.as_str()).collect(),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_viewer_welcomed_late_hears_every_chats_skills_then_each_read_in_order() {
+        let (read, _) = watch::channel(ChatsSkills::default());
+        read_as(&read, 1, 1, &["review"]);
+        read_as(&read, 2, 2, &["notes"]);
+        let mut watch = skills_watch(&read);
+        let mut now: Vec<_> = watch.now().iter().map(|given| names(given).0).collect();
+        now.sort_unstable();
+        assert_eq!(now, [ChatId::from_number(1), ChatId::from_number(2)]);
+        // Read again as they were: given again, in the order read.
+        read_as(&read, 2, 3, &["notes"]);
+        read_as(&read, 1, 4, &["review"]);
+        let next = watch.next().await.unwrap();
+        assert_eq!(names(&next), (ChatId::from_number(2), vec!["notes"]));
+        let next = watch.next().await.unwrap();
+        assert_eq!(names(&next), (ChatId::from_number(1), vec!["review"]));
+        let quiet = tokio::time::timeout(Duration::from_millis(50), watch.next()).await;
+        assert!(quiet.is_err(), "nothing more");
+    }
+
+    #[tokio::test]
+    async fn a_chat_let_go_is_no_longer_told_of_and_the_watch_ends_with_caf() {
+        let (read, _) = watch::channel(ChatsSkills::default());
+        let mut watch = skills_watch(&read);
+        assert!(watch.now().is_empty());
+        read_as(&read, 1, 1, &["review"]);
+        read_as(&read, 2, 2, &["notes"]);
+        // Chat 1 is let go before the viewer hears of it.
+        read.send_modify(|read| {
+            read.0.remove(&ChatId::from_number(1));
+        });
+        let next = watch.next().await.unwrap();
+        assert_eq!(names(&next), (ChatId::from_number(2), vec!["notes"]));
+        assert!(
+            watch
+                .sent
+                .keys()
+                .all(|chat| *chat == ChatId::from_number(2))
+        );
+        drop(read);
+        assert!(watch.next().await.is_none());
     }
 }

@@ -34,7 +34,9 @@ use caf_core::viewer::{
 };
 use tokio::sync::{Semaphore, mpsc};
 
-use crate::caf::{AgentsWatch, Caf, ChatsWatch, Error, SavedWatch, Update, Watch, WeakCaf};
+use crate::caf::{
+    AgentsWatch, Caf, ChatsWatch, Error, SavedWatch, SkillsWatch, Update, Watch, WeakCaf,
+};
 
 /// Turns a viewer's request to open a chat into one, or refuses it: see
 /// [`ViewerRules::open`].
@@ -156,6 +158,11 @@ impl Default for ViewerRules {
 /// [`Outcome::CannotRestore`] saying why not. Meanwhile the link goes on:
 /// the store may take a while.
 ///
+/// Then comes [`ToViewer::Skills`] for each loaded chat whose skills have
+/// been read, and again for a chat each time they're read, as its agent
+/// session opens, even if they're as they were: for every chat, watched or
+/// not. A chat let go is no longer told of.
+///
 /// A request for a usage summary ([`FromViewer::Usage`]) or to set a
 /// price ([`FromViewer::SetPrice`]) is done only if
 /// [`ViewerRules::usage`] allows it, and otherwise answered
@@ -216,12 +223,20 @@ pub async fn serve<A: AppItem, D: AppData>(
     {
         return;
     }
+    let mut skills = caf.watch_skills();
+    for (chat, skills) in skills.now() {
+        let skills = skills.to_vec();
+        if to.send(ToViewer::Skills { chat, skills }).await.is_err() {
+            return;
+        }
+    }
     let link = Link {
         caf,
         rules,
         chats,
         agents,
         saved,
+        skills,
         gone: false,
         watches: Watches::default(),
         asked: Asked::default(),
@@ -264,6 +279,7 @@ struct Link<A: AppItem, D: AppData> {
     chats: ChatsWatch,
     agents: AgentsWatch,
     saved: SavedWatch,
+    skills: SkillsWatch,
     /// CAF has shut down: the link ends once every watch has, and every
     /// request under way is answered.
     gone: bool,
@@ -327,6 +343,13 @@ impl<A: AppItem, D: AppData> Link<A, D> {
                     Some(Some(listed)) => room.send(ToViewer::Saved(listed)),
                     // Never, once it's been listed.
                     Some(None) => {}
+                    None => self.gone = true,
+                },
+                read = self.skills.next(), if !self.gone => match read {
+                    Some((chat, skills)) => {
+                        let skills = skills.to_vec();
+                        room.send(ToViewer::Skills { chat, skills });
+                    }
                     None => self.gone = true,
                 },
                 message = self.watches.next() => room.send(message),
