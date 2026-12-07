@@ -620,7 +620,7 @@ impl Walk<'_> {
             let path = folder.join(&name);
             // A project's links are never followed.
             let linked = || !project && path.metadata().is_ok_and(|meta| meta.is_dir());
-            if !file_type.is_dir() && !(file_type.is_symlink() && linked()) {
+            if !(file_type.is_dir() || file_type.is_symlink() && linked()) {
                 continue;
             }
             self.folders -= 1;
