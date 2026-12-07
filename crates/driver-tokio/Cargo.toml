@@ -26,6 +26,8 @@ schemars.workspace = true
 # Recording a run as JSON lines.
 serde.workspace = true
 serde_json.workspace = true
+# Skills' frontmatter.
+serde_yaml_ng.workspace = true
 sha2.workspace = true
 tar.workspace = true
 ureq.workspace = true
