@@ -163,7 +163,9 @@ A message that starts with `/` and the name of one of the chat's
 it with the skill (`UserMessage.skill`). It's drawn as the user typed it,
 */release 2.4.0*, with its `/release` in the accent, in a monospace font,
 bold: what CAF acted on. Its tooltip says *Ran the release skill: the agent
-was sent its instructions with this message*. The skill's instructions are
+was sent its instructions with this message*, and screen readers, which
+read neither a tooltip nor a colour, hear *(ran the release skill)* after
+it. The skill's instructions are
 never shown in the message: the user didn't write them, and the agent's
 answer shows what it made of them. A `/word` CAF didn't run, as it's no
 skill of the chat's, is drawn as plain text, as it was sent.

@@ -355,7 +355,14 @@ message is what was typed.
 **Enter** or **Tab** puts the one chosen in the box, as `/release `, with a
 space after it, for the user to write what to give it: it sends nothing.
 A click chooses too. **Escape** closes the menu until the text changes,
-so Enter then sends what was typed.
+so Enter then sends what was typed. The one chosen is scrolled into view
+as the arrows move. If CAF says the chat's skills again while the menu is
+open, the one chosen stays chosen, by its name, or the first is, if it's
+gone.
+
+**To screen readers**, the box keeps the focus, with the chosen option as
+its active one, and the menu says itself politely as it opens and
+narrows: *3 skills: ↑ ↓ to choose, Enter to pick*.
 
 **What's offered.** Only the skills the user may run (`user_invocable`)
 that can be used (no `problem`). One only the model may use isn't, nor is
