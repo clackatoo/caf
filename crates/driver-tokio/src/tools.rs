@@ -508,8 +508,8 @@ pub(crate) struct ToolsDriver<A: AppItem = NoAppItems> {
     folder: Option<PathBuf>,
     /// The app's skills, and where its embedded ones are written.
     library: Arc<Library>,
-    /// Each chat's skills, as last read: what its calls to Skill and its
-    /// user's `/name` load from. None for a chat with none.
+    /// Each loaded chat's skills, as last read: what its calls to Skill
+    /// and its user's `/name` load from. None for a chat with none.
     catalogues: HashMap<ChatId, Arc<Catalogue>>,
     /// The read of each chat's skills asked for last, until it's done:
     /// only its catalogue is kept.
@@ -799,6 +799,13 @@ impl<A: AppItem> ToolsDriver<A> {
         self.library = Arc::new(library);
     }
 
+    /// Forgets the skills of every chat that isn't `loaded`: it's been let
+    /// go.
+    pub(crate) fn keep_skills(&mut self, loaded: impl Fn(ChatId) -> bool) {
+        self.catalogues.retain(|chat, _| loaded(*chat));
+        self.reading.retain(|chat, _| loaded(*chat));
+    }
+
     /// The app's skills, as [`ToolsDriver::with_skills`] was given them.
     pub(crate) fn library(&self) -> Arc<Library> {
         Arc::clone(&self.library)
@@ -915,9 +922,9 @@ impl<A: AppItem> ToolsDriver<A> {
                 );
             }
             ToolDirective::Unserve { chat } => {
+                // Its skills are kept: a chat is unserved when the model
+                // may no longer use any of them, and its user still may.
                 self.served.remove(&chat);
-                self.catalogues.remove(&chat);
-                self.reading.remove(&chat);
                 if let Some(conn) = self.bound.get(&chat).copied() {
                     self.close(conn, Closing::Ended);
                 }
@@ -2993,6 +3000,8 @@ mod tests {
         Taken,
         /// How many tasks writing to relays it still holds.
         Writers(oneshot::Sender<usize>),
+        /// Only these chats are loaded ([`ToolsDriver::keep_skills`]).
+        KeepSkills(Vec<ChatId>),
     }
 
     struct Harness {
@@ -3067,6 +3076,9 @@ mod tests {
                         Some(Cmd::Writers(reply)) => {
                             let _ = reply.send(driver.writers.len());
                         }
+                        Some(Cmd::KeepSkills(loaded)) => {
+                            driver.keep_skills(|chat| loaded.contains(&chat));
+                        }
                         None => break,
                     },
                     report = driver.next() => {
@@ -3097,6 +3109,13 @@ mod tests {
                 .as_ref()
                 .unwrap()
                 .send(Cmd::Apply(directive))
+                .unwrap();
+        }
+
+        /// Only the chats `loaded` are loaded.
+        fn keep_skills(&self, loaded: Vec<ChatId>) {
+            (self.directives.as_ref().unwrap())
+                .send(Cmd::KeepSkills(loaded))
                 .unwrap();
         }
 
@@ -5810,10 +5829,18 @@ mod tests {
             load_for_user(&mut h, CHAT, 4, "notes", "").await,
             SkillLoad::Loaded { .. }
         ));
+        // Unserved, as the model may no longer use any of its skills,
+        // its user still may.
         h.serve(CHAT);
         h.apply(ToolDirective::Unserve { chat: CHAT });
-        assert_eq!(
+        assert!(matches!(
             load_for_user(&mut h, CHAT, 5, "notes", "").await,
+            SkillLoad::Loaded { .. }
+        ));
+        // Let go, it has none.
+        h.keep_skills(vec![ChatId::from_number(9)]);
+        assert_eq!(
+            load_for_user(&mut h, CHAT, 6, "notes", "").await,
             SkillLoad::Unknown { suggestion: None }
         );
     }

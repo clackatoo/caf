@@ -84,7 +84,7 @@ use caf_core::chat::UserMessage;
 use caf_core::directive::{
     Level, PolicyDirective, StorageDirective, TimerDirective, UsageDirective, ViewerDirective,
 };
-use caf_core::event::{AgentEvent, HostCommand, PolicyAnswer, SkillEvent, StorageEvent};
+use caf_core::event::{AgentEvent, HostCommand, PolicyAnswer, Serving, SkillEvent, StorageEvent};
 use caf_core::ids::{AgentName, ChangeNo};
 use caf_core::question::Answer;
 use caf_core::save::{CannotRestore, RestoreChat, SavedChat, SavedState};
@@ -680,6 +680,12 @@ impl<A: AppItem, D: AppData> Caf<A, D> {
         // First, so nothing is started if it fails.
         let (mut tools, serving) =
             ToolsDriver::start(std::mem::take(&mut config.tools), &config.host.name)?;
+        // The core reads a chat's skills only if there are places to find
+        // them.
+        let serving = match config.skills.is_empty() {
+            true => serving,
+            false => serving.map(Serving::with_skills),
+        };
         tools.with_skills(std::mem::take(&mut config.skills), &config.host.name);
         let skills = tools.library();
         let recorder = (config.record.as_ref())
@@ -2534,6 +2540,11 @@ impl<A: AppItem, D: AppData> Task<A, D> {
     fn tell_lists(&mut self) {
         self.lists_due = false;
         self.tell_chats();
+        // A chat let go has no skills to load, whether it was served or not.
+        let open = self.open.borrow();
+        self.tools
+            .keep_skills(|chat| open.iter().any(|each| each.id == chat));
+        drop(open);
         self.tell_saved();
         // A chat put away or deleted is gone from the core, with no change
         // to say so: its watches are woken, find it gone, and end, with how
