@@ -823,6 +823,7 @@ kinds!(SkillProblem {
     "BadFrontmatter" => SkillProblem::BadFrontmatter(_),
     "Unreadable" => SkillProblem::Unreadable(_),
     "Missing" => SkillProblem::Missing,
+    "TooSlow" => SkillProblem::TooSlow { .. },
 });
 
 kinds!(SkillChoice {

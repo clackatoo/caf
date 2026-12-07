@@ -550,6 +550,10 @@ fn changes() -> Vec<Change> {
             skill: "review".into(),
             why: SkillProblem::Missing,
         },
+        FailureReason::SkillUnavailable {
+            skill: "review".into(),
+            why: SkillProblem::TooSlow { ms: 3000 },
+        },
     ];
     let remedies = [
         Some(Remedy::SendAgain),

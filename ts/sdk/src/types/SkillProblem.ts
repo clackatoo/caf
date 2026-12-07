@@ -7,4 +7,8 @@ export type SkillProblem = { "type": "BadName" } | { "type": "NameMismatch", "va
 /**
  * The folder's name.
  */
-folder: string, } } | { "type": "NoDescription" } | { "type": "DescriptionTooLong" } | { "type": "TooBig" } | { "type": "Unsupported", "value": string } | { "type": "ShellLines" } | { "type": "NumberedArguments" } | { "type": "BadFrontmatter", "value": string } | { "type": "Unreadable", "value": string } | { "type": "Missing" };
+folder: string, } } | { "type": "NoDescription" } | { "type": "DescriptionTooLong" } | { "type": "TooBig" } | { "type": "Unsupported", "value": string } | { "type": "ShellLines" } | { "type": "NumberedArguments" } | { "type": "BadFrontmatter", "value": string } | { "type": "Unreadable", "value": string } | { "type": "Missing" } | { "type": "TooSlow", "value": { 
+/**
+ * How long CAF waited, in milliseconds.
+ */
+ms: number, } };
