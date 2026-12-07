@@ -4791,8 +4791,7 @@
             "user_invocable": true,
             "model_invocable": true,
             "source": {
-              "type": "Folder",
-              "value": "/opt/app/skills/broken-11"
+              "type": "Nowhere"
             },
             "problem": {
               "type": "Missing"

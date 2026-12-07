@@ -1013,12 +1013,13 @@ fn skills() -> Vec<SkillInfo> {
         .with_argument_hint("[file]"),
     ];
     skills.extend(problems.into_iter().zip(1..).map(|(problem, no)| {
-        SkillInfo::new(
-            format!("broken-{no}"),
-            "",
-            SkillSource::Folder(format!("/opt/app/skills/broken-{no}").into()),
-        )
-        .with_problem(problem)
+        // One found nowhere comes from nowhere.
+        let source = if problem == SkillProblem::Missing {
+            SkillSource::Nowhere
+        } else {
+            SkillSource::Folder(format!("/opt/app/skills/broken-{no}").into())
+        };
+        SkillInfo::new(format!("broken-{no}"), "", source).with_problem(problem)
     }));
     skills
 }

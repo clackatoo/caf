@@ -805,6 +805,7 @@ kinds!(SkillSource {
     "Folder" => SkillSource::Folder(_),
     "Personal" => SkillSource::Personal(_),
     "Project" => SkillSource::Project(_),
+    "Nowhere" => SkillSource::Nowhere,
 });
 
 kinds!(SkillProblem {
