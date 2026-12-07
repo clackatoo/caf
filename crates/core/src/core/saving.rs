@@ -1124,7 +1124,8 @@ impl<A: AppItem, D: AppData> Core<A, D> {
             .unwrap_or_default();
         let caf_tools =
             crate::tool::Tools::served(restore.tools.caf.iter().copied(), !app_tools.is_empty());
-        self.warn_no_skills(id, &restore.tools.skills, out);
+        let gave_skill = restore.tools.caf.contains(&crate::tool::CafTool::Skill);
+        self.tell_of_skills(id, (&restore.tools.skills, gave_skill), out);
         if let Ok(Some(caf)) = self.caf_server(id, &caf_tools, &app_tools) {
             mcp_sent.push(caf);
         }

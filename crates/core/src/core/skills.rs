@@ -91,12 +91,14 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         }
     }
 
-    /// Warns if `choice` names skills for a chat, but the app gave no
-    /// places to find any: none will be found.
-    pub(super) fn warn_no_skills(
+    /// Says what's wrong with the skills `chat` was given as it opened:
+    /// a Warn if `choice` names skills, but the app gave no places to find
+    /// any, so it has none; and a Debug note if the app gave it Skill
+    /// itself (`gave_skill`), which is dropped, as only CAF serves it.
+    pub(super) fn tell_of_skills(
         &self,
         chat: ChatId,
-        choice: &SkillChoice,
+        (choice, gave_skill): (&SkillChoice, bool),
         out: &mut Vec<Directive<A, D>>,
     ) {
         let reads = self.serving.as_ref().is_some_and(|serving| serving.skills);
@@ -106,6 +108,16 @@ impl<A: AppItem, D: AppData> Core<A, D> {
                 Level::Warn,
                 format!(
                     "chat {} chose skills by name, but the app gave no places to find skills: it has none",
+                    chat.0
+                ),
+            );
+        }
+        if gave_skill {
+            report(
+                out,
+                Level::Debug,
+                format!(
+                    "chat {} was given Skill, which CAF alone serves, to a chat with skills: dropped",
                     chat.0
                 ),
             );
@@ -158,7 +170,9 @@ impl<A: AppItem, D: AppData> Core<A, D> {
         let asked =
             matches!(run.skills.read, SkillsRead::Asked { request: asked, .. } if asked == request);
         // The read the chat asked for, but it stopped opening since: it's
-        // read again as it next opens.
+        // read again as it next opens. A guard: every way a chat stops
+        // opening already makes its skills due, so no path reaches this
+        // today.
         if asked && run.open != Open::Wanted {
             run.skills.read = SkillsRead::Due;
         }

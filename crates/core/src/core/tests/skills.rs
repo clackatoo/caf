@@ -704,6 +704,16 @@ fn an_app_cant_give_a_chat_skill_itself() {
     let (chat, out) = script.open(open);
     assert_eq!(chat, Ok(CHAT));
     assert!(told(&out).is_empty(), "nothing served: {out:#?}");
+    // It's dropped, and said so.
+    assert!(
+        with(&out, "report")
+            .iter()
+            .any(|each| each["report"] == "Debug"
+                && each["message"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("Skill"))),
+        "{out:#?}"
+    );
     let out = script.answers(PROC, 1000, &claude_init());
     let new = sent(&out, "session/new");
     assert_eq!(new["params"]["mcpServers"], json!([]));
@@ -716,14 +726,31 @@ fn a_chat_choosing_skills_from_an_app_with_none_is_warned_of() {
     script.serving();
     let open = OpenChat::new("claude", "/work")
         .with_tools(Tools::none().with_skills(SkillChoice::only(["review"])));
+    let warned = |out: &[Value]| {
+        with(out, "report").iter().any(|each| {
+            each["report"] == "Warn"
+                && each["message"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("skills"))
+        })
+    };
+    // An open refused for something else warns of nothing.
+    let mut refused = open.clone();
+    refused.instructions = Some("x".repeat(crate::core::sessions::MOST_INSTRUCTIONS + 1));
+    let (chat, out) = script.open(refused);
+    assert!(chat.is_err());
+    assert!(!warned(&out), "{out:#?}");
     let (chat, out) = script.open(open);
     assert_eq!(chat, Ok(CHAT));
-    let reports = with(&out, "report");
-    assert!(
-        reports.iter().any(|each| each["report"] == "Warn"
-            && each["message"]
-                .as_str()
-                .is_some_and(|text| text.contains("skills"))),
-        "{out:#?}"
-    );
+    assert!(warned(&out), "{out:#?}");
+}
+
+#[test]
+fn a_chat_stopped_while_its_skills_are_read_asks_for_them_again_at_once() {
+    let mut script = Script::new(host());
+    let first = reading(&mut script);
+    script.stop(CHAT).0.expect("stopped");
+    // Sent again before the first read answers: they're asked for again.
+    let (_, out) = script.send(CHAT, "/review");
+    assert_ne!(request_of(&the_directive(&out, "ReadSkills")), first);
 }
