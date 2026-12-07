@@ -522,13 +522,6 @@ fn project_folders(cwd: &Path) -> Vec<PathBuf> {
     vec![cwd.to_owned()]
 }
 
-/// The source a skill that's nowhere is listed with: one
-/// [`SkillChoice::Only`] named that no source holds.
-fn nowhere() -> SkillSource {
-    // CAF-27's core adds a source of its own for it.
-    SkillSource::Embedded
-}
-
 /// A read of a chat's skills, under way.
 struct Walk<'a> {
     choice: &'a SkillChoice,
@@ -669,8 +662,8 @@ impl Walk<'_> {
         if let SkillChoice::Only(names) = self.choice {
             for name in names {
                 if !self.names.contains(name) {
-                    let info =
-                        SkillInfo::new(name, "", nowhere()).with_problem(SkillProblem::Missing);
+                    let info = SkillInfo::new(name, "", SkillSource::Nowhere)
+                        .with_problem(SkillProblem::Missing);
                     self.take(info, None);
                 }
             }

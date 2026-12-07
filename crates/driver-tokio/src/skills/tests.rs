@@ -502,6 +502,8 @@ async fn a_choice_of_some_lists_those_found_and_those_missing() {
             ("gone", Some(SkillProblem::Missing)),
         ]
     );
+    // Found in no source, it comes from none.
+    assert_eq!(read[2].source, SkillSource::Nowhere);
     let none = Library::for_test(&skills).read(&dir.0, &SkillChoice::None, true);
     assert!(none.infos().is_empty());
 }
