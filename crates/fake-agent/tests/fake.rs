@@ -1322,7 +1322,12 @@ fn it_calls_an_mcp_servers_tools_as_claude_does() {
         std::thread::sleep(Duration::from_millis(5));
     }
     let server = server_record(&fake);
-    assert_eq!(server[0], json!({"env": {"CAF_TEST_EXTRA": "yes"}}));
+    // The server's reader thread records what it hears beside its script's
+    // own steps, so the environment it recorded needn't come first.
+    assert!(
+        server.contains(&json!({"env": {"CAF_TEST_EXTRA": "yes"}})),
+        "{server:?}"
+    );
     assert!(server.contains(&json!({"note": "cancelled"})));
     let record = fake.record();
     let started = record.iter().find_map(|entry| entry.get("mcp_started"));
