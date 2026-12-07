@@ -170,9 +170,16 @@ export function failureText(reason: DeepReadonly<FailureReason>): string {
 
 /**
  * Why a skill can't be used, as words to follow "can't be used: ", as a
- * sentence: caf-core's `SkillProblem::words`, which the model is told.
+ * sentence: caf-core's `SkillProblem::words`, which the model is told,
+ * without the backticks that would be Markdown's, as nothing here draws
+ * Markdown.
  */
 export function skillProblemText(problem: DeepReadonly<SkillProblem>): string {
+  return coreWords(problem).replaceAll('`', '')
+}
+
+/** caf-core's `SkillProblem::words`, as a sentence. */
+function coreWords(problem: DeepReadonly<SkillProblem>): string {
   switch (problem.type) {
     case 'BadName':
       return "its name isn't one: 1 to 64 lowercase letters, digits and hyphens, with no hyphen first, last or twice in a row."

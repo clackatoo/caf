@@ -3,7 +3,7 @@
 // the model's Skill call drawn as a step of its own.
 
 import { cleanup, fireEvent, screen } from '@testing-library/svelte'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SkillInfo, SkillProblem, ToolCall } from '@clackatoo/caf'
 import { matching, offered, skillCommand, slashTyped, withSkill } from '../../src/chat/slash.ts'
 import { skillProblemText } from '../../src/chat/words.ts'
@@ -35,6 +35,13 @@ const SKILLS = [
 
 function text(element: Element | null): string {
   return (element?.textContent ?? '').replace(/\s+/g, ' ').trim()
+}
+
+/** What's drawn for the eye: the text, without what's said only to screen readers. */
+function visible(element: Element | null): string {
+  const copy = element?.cloneNode(true) as Element | undefined
+  for (const hidden of copy?.querySelectorAll('.hidden') ?? []) hidden.remove()
+  return text(copy ?? null)
 }
 
 describe('what the composer offers', () => {
@@ -117,6 +124,52 @@ describe('the composer, with skills', () => {
     expect(actions.send).toHaveBeenCalledWith({ parts: [{ type: 'Text', value: '/preview the docs' }] })
   })
 
+  it('scrolls the one chosen into view as the arrows move', async () => {
+    const scrolled: [string, unknown][] = []
+    // jsdom lays nothing out, so has no scrollIntoView: one for this test.
+    Element.prototype.scrollIntoView = vi.fn(function (this: Element, how?: unknown) {
+      scrolled.push([text(this).split(' ')[0]!, how])
+    }) as Element['scrollIntoView']
+    try {
+      draw(chat(), { skills: SKILLS })
+      await fireEvent.input(box(), { target: { value: '/' } })
+      await fireEvent.keyDown(box(), { key: 'ArrowDown' })
+      await fireEvent.keyDown(box(), { key: 'ArrowUp' })
+      expect(scrolled).toStrictEqual([
+        ['/release', { block: 'nearest' }],
+        ['/review', { block: 'nearest' }],
+      ])
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView
+    }
+  })
+
+  it('keeps the one chosen as the skills are said again, by its name, or else chooses the first', async () => {
+    const view = draw(chat(), { skills: SKILLS })
+    await fireEvent.input(box(), { target: { value: '/' } })
+    await fireEvent.keyDown(box(), { key: 'ArrowDown' })
+    const chosen = () => text(options().find((each) => each.getAttribute('aria-selected') === 'true') ?? null).split(' ')[0]
+    expect(chosen()).toBe('/release')
+    // Said again, with another before it: still release.
+    await view.rerender({ skills: [skill('audit'), ...SKILLS] })
+    expect(chosen()).toBe('/release')
+    // Said again without it: the first.
+    await view.rerender({ skills: SKILLS.filter((each) => each.name !== 'release') })
+    expect(chosen()).toBe('/review')
+  })
+
+  it('says to screen readers how many it offers, and how to choose', async () => {
+    const { container } = draw(chat(), { skills: SKILLS })
+    const said = () => text(container.querySelector('.composer [aria-live="polite"]'))
+    expect(said()).toBe('')
+    await fireEvent.input(box(), { target: { value: '/' } })
+    expect(said()).toBe('3 skills: ↑ ↓ to choose, Enter to pick')
+    await fireEvent.input(box(), { target: { value: '/rel' } })
+    expect(said()).toBe('1 skill: ↑ ↓ to choose, Enter to pick')
+    await fireEvent.keyDown(box(), { key: 'Escape' })
+    expect(said()).toBe('')
+  })
+
   it('Tab chooses too, and so does a click', async () => {
     draw(chat(), { skills: SKILLS })
     await fireEvent.input(box(), { target: { value: '/re' } })
@@ -168,10 +221,13 @@ describe('a message that ran a skill', () => {
   it('is drawn as typed, its /name marked as the skill it ran', () => {
     const { container } = draw(chat({ turns: [ran('/review src/a.rs', 'review')] }))
     const message = container.querySelector('.message')!
-    expect(text(message)).toBe('/review src/a.rs')
+    expect(visible(message)).toBe('/review src/a.rs')
     const mark = message.querySelector('.skill')!
     expect(text(mark)).toBe('/review')
     expect(mark.getAttribute('title')).toBe('Ran the review skill: the agent was sent its instructions with this message')
+    // Said to screen readers, which don't read a title or a colour.
+    expect(text(mark.nextElementSibling)).toBe('(ran the review skill)')
+    expect(mark.nextElementSibling!.classList.contains('hidden')).toBe(true)
   })
 
   it('without a skill, a /word is plain text', () => {
@@ -183,7 +239,9 @@ describe('a message that ran a skill', () => {
   it('whose text doesn\'t start with its /name is still marked, beside it', () => {
     const { container } = draw(chat({ turns: [ran('something else', 'review')] }))
     expect(text(container.querySelector('.message'))).toBe('something else')
-    expect(text(container.querySelector('.ran-skill'))).toBe('Ran /review')
+    const chip = container.querySelector('.ran-skill')!
+    expect(visible(chip)).toBe('Ran /review')
+    expect(text(chip.querySelector('.hidden'))).toBe('(ran the review skill)')
   })
 })
 
@@ -216,14 +274,14 @@ describe("the model's Skill call", () => {
 })
 
 describe('why a skill can\'t be used', () => {
-  it("is said in the core's words (SkillProblem::words), as a sentence", () => {
+  it("is said in the core's words (SkillProblem::words), as a sentence, without the backticks Markdown would draw", () => {
     const said: [SkillProblem, string][] = [
       [{ type: 'BadName' }, "its name isn't one: 1 to 64 lowercase letters, digits and hyphens, with no hyphen first, last or twice in a row."],
-      [{ type: 'NameMismatch', value: { folder: 'reviews' } }, "its name isn't its folder's, `reviews`."],
+      [{ type: 'NameMismatch', value: { folder: 'reviews' } }, "its name isn't its folder's, reviews."],
       [{ type: 'NoDescription' }, 'it has no description.'],
       [{ type: 'DescriptionTooLong' }, 'its description is longer than 1024 characters.'],
       [{ type: 'TooBig' }, "it's too big: a SKILL.md may be at most 64 KiB, and a skill built into the app 16 MiB."],
-      [{ type: 'Unsupported', value: 'allowed-tools' }, "it uses `allowed-tools`, which CAF doesn't support."],
+      [{ type: 'Unsupported', value: 'allowed-tools' }, "it uses allowed-tools, which CAF doesn't support."],
       [{ type: 'ShellLines' }, "it runs shell commands as it's loaded, which CAF doesn't support."],
       [{ type: 'NumberedArguments' }, "it takes its arguments by number ($ARGUMENTS[N]), which CAF doesn't support."],
       [{ type: 'BadFrontmatter', value: 'mapping values are not allowed here' }, "its frontmatter can't be read: mapping values are not allowed here."],

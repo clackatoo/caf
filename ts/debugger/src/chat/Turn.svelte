@@ -87,7 +87,7 @@
     {:else}
       <span class="starter">Started by something this viewer doesn't know ({tagOf(turn.starter)})</span>
     {/if}
-    {#if skill !== null && command === null}<span class="ran-skill" title={ranText(skill)}>Ran /{skill}</span>{/if}
+    {#if skill !== null && command === null}<span class="ran-skill" title={ranText(skill)}>Ran /{skill}<span class="hidden">{` (ran the ${skill} skill)`}</span></span>{/if}
     {#if turn.imported}<span class="history" title="Imported from the agent's own record: CAF didn't see it happen">History</span>{/if}
     <span class="life" title={lifeHint(turn.life)}>{lifeLabel(turn.life)}</span>
     {#if turn.model}
@@ -104,7 +104,7 @@
   </header>
 
   {#if message !== null && skill !== null && command !== null}
-    <div class="message">{command.before}<mark class="skill" title={ranText(skill)}>{command.command}</mark>{command.after}</div>
+    <div class="message">{command.before}<mark class="skill" title={ranText(skill)}>{command.command}</mark><span class="hidden">{` (ran the ${skill} skill)`}</span>{command.after}</div>
   {:else if message !== null}
     <div class="message">{text(message)}</div>
   {:else if turn.starter.type === 'Notice' && job !== null}

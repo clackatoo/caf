@@ -46,20 +46,32 @@
   let problem = $state<string | null>(null)
   /** The text the menu was closed at with Escape: it stays closed until the text changes. */
   let dismissed = $state<string | null>(null)
-  /** The option chosen in the menu, by its place. */
-  let chosen = $state(0)
+  /** The skill chosen in the menu, by its name, so it stays chosen as the skills are said again: none for the first. */
+  let chosenName = $state<string | null>(null)
+  /** The menu's list, to scroll the one chosen into view. */
+  let list = $state<HTMLElement>()
 
+  /** The name typed after the `/`, if the menu may open. */
+  const typed = $derived(slashTyped(text))
   /** The skills the menu shows: none unless the user can write, and is typing a `/name`. */
   const menu = $derived.by(() => {
-    const typed = slashTyped(text)
     if (disabled || typed === null || dismissed === text) return []
     return matching(skills, typed)
   })
-  // A new list starts at its first.
+  /** The option chosen, by its place: the one of that name, or else the first. */
+  const chosen = $derived(Math.max(0, menu.findIndex((skill) => skill.name === chosenName)))
+  // What's typed narrows the menu afresh, from its first.
   $effect.pre(() => {
-    void menu
-    chosen = 0
+    void typed
+    chosenName = null
   })
+
+  /** Chooses the option at `at`, and scrolls it into view. */
+  function choose(at: number) {
+    chosenName = menu[at]?.name ?? null
+    // Not every browser-like place lays out: jsdom has none.
+    list?.children[at]?.scrollIntoView?.({ block: 'nearest' })
+  }
 
   /** Puts `name` in the box in place of what was typed, for the user to give it what it takes. */
   function pick(name: string) {
@@ -94,11 +106,11 @@
       switch (event.key) {
         case 'ArrowDown':
           event.preventDefault()
-          chosen = (chosen + 1) % menu.length
+          choose((chosen + 1) % menu.length)
           return
         case 'ArrowUp':
           event.preventDefault()
-          chosen = (chosen + menu.length - 1) % menu.length
+          choose((chosen + menu.length - 1) % menu.length)
           return
         case 'Enter':
         case 'Tab':
@@ -127,8 +139,12 @@
   }}
 >
   {#if problem !== null}<div class="problem" role="alert">{problem}</div>{/if}
+  <!-- Said to screen readers as the menu opens and narrows: the box keeps the focus. -->
+  <div class="hidden" aria-live="polite">
+    {menu.length > 0 ? `${menu.length} ${menu.length === 1 ? 'skill' : 'skills'}: ↑ ↓ to choose, Enter to pick` : ''}
+  </div>
   {#if menu.length > 0}
-    <ul class="skills" id={menuId} role="listbox" aria-label="Skills">
+    <ul class="skills" id={menuId} role="listbox" aria-label="Skills" bind:this={list}>
       {#each menu as skill, n (skill.name)}
         <!-- The keys are the box's: a click chooses, keeping the focus there. -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -228,6 +244,15 @@
     color: var(--caf-error);
     font-size: 0.9em;
     margin-bottom: 0.4em;
+  }
+  /* Said to screen readers only. */
+  .hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .skills {
     list-style: none;

@@ -24,8 +24,8 @@ const prompt = (text: string) => ({ params: { prompt: [{ type: 'text', text }] }
 
 /**
  * A script that opens its session, starts CAF's tools and checks they're
- * all there, then for each round, waits for its message (or any prompt
- * matching `match`), does its steps, and ends the turn. Any other message, such as CAF's notice of a job's
+ * all there, then for each round, waits for its message, does its steps,
+ * and ends the turn. Any other message, such as CAF's notice of a job's
  * end, ends its turn at once. Stop ends the round's turn, cancelled.
  */
 function script(rounds: Round[]): string {
@@ -41,15 +41,15 @@ function script(rounds: Round[]): string {
     { mcp_list: { expect: ['Read', 'Edit', 'Write', 'Bash', 'TaskStop', 'Skill', 'word_count'], timeout: 20_000 } },
   ]
   for (const round of rounds) {
-    lines.push({ wait: { method: 'session/prompt', match: 'match' in round ? round.match : prompt(round.message), as: 'prompt' } })
+    lines.push({ wait: { method: 'session/prompt', match: prompt(round.message), as: 'prompt' } })
     lines.push(...round.steps)
     lines.push({ respond: { to: 'prompt', result: { stopReason: 'end_turn' } } })
   }
   return lines.map(line).join('\n') + '\n'
 }
 
-/** One round of the script: a message to wait for, by its text or a pattern, and what to do then. */
-type Round = ({ message: string } | { match: unknown }) & { steps: unknown[] }
+/** One round of the script: a message to wait for, by its text, and what to do then. */
+type Round = { message: string; steps: unknown[] }
 
 let calls = 0
 /** A call to CAF's `tool`, reported in the session first, as Claude's adapter does. */
@@ -353,6 +353,20 @@ test.describe('a chat opened without CAF\'s tools', () => {
   })
 })
 
+/**
+ * What the agent is sent for `/summarise <args>`: the debugger's example
+ * skill as CAF loads it, from its folder in CAF's tools folder (the test's
+ * own, `{state}/caf`), its frontmatter taken off and what it's given put
+ * in, after what the user typed.
+ */
+function summarised(args: string): string {
+  const folder = '{state}/caf/skills/caf-debugger/summarise'
+  const file = readFileSync(join(import.meta.dirname, '../../../crates/debugger/skills/summarise/SKILL.md'), 'utf8')
+  const body = file.replace(/^---\n[\s\S]*?\n---\n/, '').trim()
+  const loaded = body.replaceAll('$ARGUMENTS', args).replaceAll('${SKILL_DIR}', folder)
+  return `The user ran the summarise skill: /summarise ${args}\n\nBase directory for this skill: ${folder}\n\n${loaded}`
+}
+
 test.describe('skills', () => {
   test.use({
     setup: setup([
@@ -360,9 +374,10 @@ test.describe('skills', () => {
         message: 'go',
         steps: [call('Skill', { skill: 'summarise', args: 'notes.md' }), answered({ result: { isError: false } })],
       },
-      // The user's /summarise: its prompt holds the skill's folder, which
-      // is CAF's, so any prompt of the session's is taken.
-      { match: { params: { sessionId: SESSION } }, steps: [] },
+      // The user's /summarise: what they typed, then the skill, loaded.
+      // Only that prompt is answered so: any other would go to the
+      // script's fallback, which says nothing.
+      { message: summarised('notes.md'), steps: [{ say: { session: SESSION, text: 'Summarised as the skill says.' } }] },
     ]),
   })
   test.setTimeout(90_000)
@@ -389,8 +404,11 @@ test.describe('skills', () => {
     await box.pressSequentially('notes.md')
     await box.press('Enter')
     const ran = page.locator('.caf-chat .turn').last()
-    await expect(ran.locator('.message')).toHaveText('/summarise notes.md')
+    // What's drawn for the eye, and said to screen readers after the mark.
+    await expect(ran.locator('.message')).toHaveText('/summarise (ran the summarise skill) notes.md')
     await expect(ran.locator('.message .skill')).toHaveText('/summarise')
     await expect(ran.locator('.life')).toHaveText('Finished')
+    // The agent was sent the skill as CAF loads it.
+    await expect(ran).toContainText('Summarised as the skill says.')
   })
 })
