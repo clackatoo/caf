@@ -66,12 +66,26 @@
     chosenName = null
   })
 
-  /** Chooses the option at `at`, and scrolls it into view. */
+  /** Chooses the option at `at`. */
   function choose(at: number) {
     chosenName = menu[at]?.name ?? null
-    // Not every browser-like place lays out: jsdom has none.
-    list?.children[at]?.scrollIntoView?.({ block: 'nearest' })
   }
+
+  /** Where the one chosen was last shown, to scroll to it only when it moves. */
+  let shownAt = -1
+  // The one chosen is scrolled into view whenever it moves, by the arrows
+  // or as the skills are said again; and the choice goes with its skill,
+  // so it doesn't come back with it.
+  $effect(() => {
+    const at = menu.findIndex((skill) => skill.name === chosenName)
+    if (chosenName !== null && at < 0) {
+      chosenName = null
+      return
+    }
+    // Not every browser-like place lays out: jsdom has none.
+    if (at >= 0 && at !== shownAt) list?.children[at]?.scrollIntoView?.({ block: 'nearest' })
+    shownAt = at
+  })
 
   /** Puts `name` in the box in place of what was typed, for the user to give it what it takes. */
   function pick(name: string) {

@@ -186,10 +186,10 @@ the top of the file; in a block quote, nothing is code.
 
 **Limits.** A chat has at most 256 skills, 128 of them from its project,
 and CAF looks in at most 2,048 folders finding them, in order of their
-names among the first 8,192 entries of each folder, so what's left out
-doesn't depend on the order the disk lists them in: past either, the rest
-are left out. Folders whose names start with a
-dot are passed over.
+names: past either, the rest are left out. Below 8,192 entries in a
+folder, what's left out doesn't depend on the order the disk lists them
+in; past that, only the first 8,192 it lists are read. Folders whose names
+start with a dot are passed over.
 
 ## When they're read
 
@@ -201,9 +201,9 @@ model is given matches the skills it can use.
 The tools driver reads them, off CAF's loop, and the session waits for
 them, at most 3 seconds (`Timers::skills_read`). Past that, or if reading
 them fails, the session opens without skills, and the chat says so in a
-note (`Note::SkillsUnread`): *This chat's skills couldn't be read
-(*why*), so the agent started without them. They'll be read again when it's opened
-again.*
+note (`Note::SkillsUnread`): *This chat's skills couldn't be read, so
+the agent started without them. They'll be read again when it's opened
+again.*, with why, in brackets, after *couldn't be read*.
 
 What CAF knows of each skill is a `SkillInfo`: its name, description,
 hint, who may use it, where it came from and why it can't be used, if it

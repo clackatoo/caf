@@ -156,6 +156,30 @@ describe('the composer, with skills', () => {
     // Said again without it: the first.
     await view.rerender({ skills: SKILLS.filter((each) => each.name !== 'release') })
     expect(chosen()).toBe('/review')
+    // And back: the first still, as the choice went with it.
+    await view.rerender({ skills: SKILLS })
+    expect(chosen()).toBe('/review')
+  })
+
+  it('scrolls the one chosen into view when the skills said again move it', async () => {
+    const scrolled: string[] = []
+    Element.prototype.scrollIntoView = vi.fn(function (this: Element) {
+      scrolled.push(text(this).split(' ')[0]!)
+    }) as Element['scrollIntoView']
+    try {
+      const view = draw(chat(), { skills: SKILLS })
+      await fireEvent.input(box(), { target: { value: '/' } })
+      await fireEvent.keyDown(box(), { key: 'ArrowDown' })
+      expect(scrolled).toStrictEqual(['/release'])
+      // Where it was: no scrolling.
+      await view.rerender({ skills: [...SKILLS, skill('audit')] })
+      expect(scrolled).toStrictEqual(['/release'])
+      // Moved down by one before it: scrolled to again.
+      await view.rerender({ skills: [skill('audit'), ...SKILLS] })
+      expect(scrolled).toStrictEqual(['/release', '/release'])
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView
+    }
   })
 
   it('says to screen readers how many it offers, and how to choose', async () => {
