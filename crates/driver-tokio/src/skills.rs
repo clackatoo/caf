@@ -1112,6 +1112,10 @@ const UNSUPPORTED: [&str; 10] = [
 /// The most a `SKILL.md`'s frontmatter may be, in bytes.
 const MOST_FRONTMATTER: usize = 8 << 10;
 
+/// The most `[` and `{` a `SKILL.md`'s frontmatter may hold, in quotes or
+/// not: so however its quotes are read, it can't nest deeper than this.
+const MOST_BRACKETS: usize = 256;
+
 /// The deepest a `SKILL.md`'s frontmatter may nest lists and sets of
 /// fields written inline, in `[` and `{`.
 const MOST_NESTING: usize = 32;
@@ -1189,7 +1193,18 @@ fn check(text: &str, folder: &str) -> Checked {
         )));
         return checked;
     }
-    // Nor YAML nested so deep that parsing it would take long.
+    // Nor YAML nested so deep that parsing it would take long: counting
+    // every bracket, which no quote can hide, then how deep they nest.
+    let brackets = front
+        .bytes()
+        .filter(|byte| matches!(byte, b'[' | b'{'))
+        .count();
+    if brackets > MOST_BRACKETS {
+        checked.problem = Some(SkillProblem::BadFrontmatter(format!(
+            "its frontmatter has more than {MOST_BRACKETS} brackets"
+        )));
+        return checked;
+    }
     if deepest(front) > MOST_NESTING {
         checked.problem = Some(SkillProblem::BadFrontmatter(format!(
             "its frontmatter nests deeper than {MOST_NESTING}"

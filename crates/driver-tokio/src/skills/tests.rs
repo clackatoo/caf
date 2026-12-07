@@ -226,6 +226,34 @@ async fn frontmatter_over_8_kib_isnt_read() {
 }
 
 #[tokio::test]
+async fn frontmatter_with_more_than_256_brackets_isnt_parsed_quoted_or_not() {
+    let nest = |depth: usize, open: &str, close: &str| {
+        format!("{}{}", open.repeat(depth), close.repeat(depth))
+    };
+    let front = |rest: &str| format!("---\nname: review\ndescription: x\n{rest}\n---\n");
+    // Each hides its nesting from the depth scan behind a quote YAML
+    // doesn't read as one.
+    for shape in [
+        front(&format!("z: [a-', {}]", nest(300, "[", "]"))),
+        front(&format!("z: [a-\", {}]", nest(300, "[", "]"))),
+        front(&format!("z: |\n  ' text\nm: {}", nest(300, "[", "]"))),
+        front(&format!("z: [a-', {}]", nest(300, "{", "}"))),
+        front(&format!("z: [a-', {}]", nest(150, "[{", "}]"))),
+    ] {
+        assert_eq!(
+            problem_of("review", &shape).await,
+            Some(SkillProblem::BadFrontmatter(
+                "its frontmatter has more than 256 brackets".to_owned()
+            )),
+            "{shape}"
+        );
+    }
+    // 256 of them, flat, are fine.
+    let flat = front(&format!("z: [{}]", vec!["[]"; 255].join(", ")));
+    assert_eq!(problem_of("review", &flat).await, None);
+}
+
+#[tokio::test]
 async fn frontmatter_nested_more_than_32_deep_isnt_parsed() {
     let nested = |depth: usize| {
         format!(
