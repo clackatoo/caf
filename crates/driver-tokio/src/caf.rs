@@ -89,7 +89,7 @@ use caf_core::ids::{AgentName, ChangeNo};
 use caf_core::question::Answer;
 use caf_core::save::{CannotRestore, RestoreChat, SavedChat, SavedState};
 use caf_core::settings::SettingChoice;
-use caf_core::skill::SkillInfo;
+use caf_core::skill::{SkillChoice, SkillInfo};
 use caf_core::usage::{BadQuery, ModelPrice, PriceTable, Summary, UsageQuery};
 use caf_core::viewer::ChatSummary;
 use caf_core::{
@@ -105,7 +105,7 @@ use tokio::task::{AbortHandle, JoinHandle, JoinSet};
 use crate::agent::{AgentDriver, AgentLimits};
 use crate::policy::{AlwaysAsk, Policy};
 use crate::setup::SetupDriver;
-use crate::skills::Skills;
+use crate::skills::{Library, Skills};
 use crate::steps::{Step, Steps};
 use crate::storage::StorageDriver;
 use crate::timer::TimerDriver;
@@ -320,6 +320,8 @@ struct Common<A: AppItem> {
     saved: watch::Receiver<Option<Vec<SavedChat>>>,
     /// See [`Caf::run`].
     run: Arc<str>,
+    /// The app's skills: see [`Caf::read_skills`].
+    skills: Arc<Library>,
 }
 
 impl<A: AppItem> Clone for Common<A> {
@@ -332,6 +334,7 @@ impl<A: AppItem> Clone for Common<A> {
             statuses: self.statuses.clone(),
             saved: self.saved.clone(),
             run: Arc::clone(&self.run),
+            skills: Arc::clone(&self.skills),
         }
     }
 }
@@ -662,8 +665,10 @@ impl<A: AppItem, D: AppData> Caf<A, D> {
             "the agent driver's biggest line must be the host's biggest message"
         );
         // First, so nothing is started if it fails.
-        let (tools, serving) =
+        let (mut tools, serving) =
             ToolsDriver::start(std::mem::take(&mut config.tools), &config.host.name)?;
+        tools.with_skills(std::mem::take(&mut config.skills), &config.host.name);
+        let skills = tools.library();
         let recorder = (config.record.as_ref())
             .and_then(|path| Recorder::start(path, &config.host, &config.agents));
         let (commands, inbox) = mpsc::channel(COMMANDS);
@@ -742,6 +747,7 @@ impl<A: AppItem, D: AppData> Caf<A, D> {
                 statuses,
                 saved,
                 run: new_run().into(),
+                skills,
             },
         };
         Ok((caf, Running { task }))
@@ -1003,14 +1009,21 @@ impl<A: AppItem, D: AppData> Caf<A, D> {
     ///
     /// # Errors
     ///
-    /// [`Error::Gone`].
+    /// [`Error::Gone`] if reading them failed unexpectedly, a bug, which is
+    /// logged.
     pub async fn read_skills(
         &self,
         cwd: PathBuf,
         trust_project: bool,
     ) -> Result<Vec<SkillInfo>, Error> {
-        let _ = (cwd, trust_project);
-        todo!("CAF-27's build")
+        let library = Arc::clone(&self.shared.skills);
+        let read = tokio::task::spawn_blocking(move || {
+            (library.read(&cwd, &SkillChoice::All, trust_project)).infos()
+        });
+        read.await.map_err(|error| {
+            log::warn!(target: "caf", "reading the app's skills failed: {error}");
+            Error::Gone
+        })
     }
 
     /// Sets the user's own price for a model, by the agent's id for it,
@@ -1193,7 +1206,8 @@ impl<A: AppItem, D: AppData> ChatHandle<A, D> {
     ///
     /// [`Error::Refused`] with [`Refused::NoSuchChat`], or [`Error::Gone`].
     pub async fn skills(&self) -> Result<Vec<SkillInfo>, Error> {
-        todo!("CAF-27's build")
+        let chat = self.id;
+        self.caf.ask(|reply| Command::Skills { chat, reply }).await
     }
 
     /// The chat's data slot. See [`caf_core::Core::data`].
@@ -1577,6 +1591,10 @@ enum Command<D: AppData> {
         chat: ChatId,
         reply: oneshot::Sender<Result<D, Refused>>,
     },
+    Skills {
+        chat: ChatId,
+        reply: oneshot::Sender<Result<Vec<SkillInfo>, Refused>>,
+    },
     /// Answered once the usage driver has given the core its first
     /// prices; if `fresh`, once it has read them again, as another app
     /// may have changed them, and given them to the core if they changed.
@@ -1905,6 +1923,7 @@ impl<A: AppItem, D: AppData> Task<A, D> {
                     self.give(match report {
                         ToolsReport::Tool { call, event } => Event::Tool { call, event },
                         ToolsReport::Relay { chat, change } => Event::Relay { chat, change },
+                        ToolsReport::Skills { chat, event } => Event::Skills { chat, event },
                     });
                     self.tools.taken();
                 }
@@ -2082,6 +2101,10 @@ impl<A: AppItem, D: AppData> Task<A, D> {
                 price,
                 reply,
             } => self.usage.set_price(model, price, reply),
+            Command::Skills { chat, reply } => {
+                let skills = self.core.skills(chat).map(<[_]>::to_vec);
+                let _ = reply.send(skills.ok_or(Refused::NoSuchChat));
+            }
             command @ (Command::ListSaved { .. }
             | Command::Restore { .. }
             | Command::PutAway { .. }
