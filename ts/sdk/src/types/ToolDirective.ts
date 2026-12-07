@@ -4,6 +4,8 @@ import type { CafTool } from "./CafTool.ts";
 import type { CallId } from "./CallId.ts";
 import type { ChatId } from "./ChatId.ts";
 import type { RefusedCall } from "./RefusedCall.ts";
+import type { SkillChoice } from "./SkillChoice.ts";
+import type { SkillRequest } from "./SkillRequest.ts";
 import type { JsonValue } from "./serde_json/JsonValue.ts";
 
 /**
@@ -121,4 +123,37 @@ instructions: string, } } | { "type": "Unserve", "value": {
 /**
  * The chat.
  */
-chat: ChatId, } };
+chat: ChatId, } } | { "type": "ReadSkills", "value": { 
+/**
+ * The chat.
+ */
+chat: ChatId, 
+/**
+ * Its folder: where its project's skills are looked for.
+ */
+cwd: string, 
+/**
+ * Which skills it may use.
+ */
+choice: SkillChoice, 
+/**
+ * Whether it trusts its project: if not, its project's skills
+ * aren't read.
+ */
+trust_project: boolean, } } | { "type": "LoadSkill", "value": { 
+/**
+ * The chat.
+ */
+chat: ChatId, 
+/**
+ * This request, which the answer quotes.
+ */
+request: SkillRequest, 
+/**
+ * The skill, by name.
+ */
+name: string, 
+/**
+ * What the user gave it: the rest of their message.
+ */
+args: string, } };

@@ -56,7 +56,10 @@
                 "type": "TaskStop"
               }
             ],
-            "app": []
+            "app": [],
+            "skills": {
+              "type": "All"
+            }
           }
         }
       }
@@ -74,7 +77,33 @@
           },
           "tools": {
             "caf": [],
-            "app": []
+            "app": [],
+            "skills": {
+              "type": "Only",
+              "value": [
+                "review"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "Open",
+      "value": {
+        "request": 25,
+        "open": {
+          "agent": "claude",
+          "cwd": "/work",
+          "session": {
+            "type": "New"
+          },
+          "tools": {
+            "caf": [],
+            "app": [],
+            "skills": {
+              "type": "None"
+            }
           }
         }
       }
@@ -90,7 +119,8 @@
               "type": "Text",
               "value": "hi"
             }
-          ]
+          ],
+          "skill": null
         }
       }
     },
@@ -387,7 +417,8 @@
                       "type": "Text",
                       "value": "Earlier"
                     }
-                  ]
+                  ],
+                  "skill": null
                 }
               },
               "life": {
@@ -429,7 +460,8 @@
                       "type": "Text",
                       "value": "Fix the tests"
                     }
-                  ]
+                  ],
+                  "skill": null
                 }
               },
               "life": {
@@ -1148,6 +1180,74 @@
                   }
                 },
                 {
+                  "id": 50,
+                  "window": {
+                    "start": 1800000000125,
+                    "end": {
+                      "type": "At",
+                      "value": 1800000000126
+                    }
+                  },
+                  "parent": null,
+                  "kind": {
+                    "type": "Tool",
+                    "value": {
+                      "title": "Use skill review",
+                      "kind": {
+                        "type": "Read"
+                      },
+                      "status": {
+                        "type": "Done"
+                      },
+                      "origin": {
+                        "type": "Caf",
+                        "value": {
+                          "type": "Skill"
+                        }
+                      },
+                      "action": {
+                        "type": "UseSkill",
+                        "value": {
+                          "skill": "review"
+                        }
+                      },
+                      "input": {
+                        "skill": "review",
+                        "args": "src/lib.rs"
+                      },
+                      "input_cut": null,
+                      "result": [
+                        {
+                          "type": "Text",
+                          "value": {
+                            "text": "Base directory for this skill: /work/.agents/skills/review\n\nReview the code.",
+                            "cut": null
+                          }
+                        }
+                      ],
+                      "locations": [
+                        {
+                          "path": "/home/user/project/lib.rs",
+                          "line": 1
+                        }
+                      ],
+                      "locations_cut": 0,
+                      "decision": {
+                        "type": "Allowed",
+                        "value": {
+                          "type": "Policy",
+                          "value": {
+                            "reason": "reads are allowed"
+                          }
+                        }
+                      },
+                      "app": null,
+                      "stopped_by": null,
+                      "job": null
+                    }
+                  }
+                },
+                {
                   "id": 15,
                   "window": {
                     "start": 1800000000130,
@@ -1442,6 +1542,26 @@
                       }
                     }
                   }
+                },
+                {
+                  "id": 49,
+                  "window": {
+                    "start": 1800000000300,
+                    "end": {
+                      "type": "At",
+                      "value": 1800000000300
+                    }
+                  },
+                  "parent": null,
+                  "kind": {
+                    "type": "Note",
+                    "value": {
+                      "type": "SkillsUnread",
+                      "value": {
+                        "why": "reading them took longer than 3 s"
+                      }
+                    }
+                  }
                 }
               ],
               "imported": false,
@@ -1524,7 +1644,8 @@
                         "type": "Text",
                         "value": "Review this"
                       }
-                    ]
+                    ],
+                    "skill": null
                   }
                 }
               },
@@ -2186,9 +2307,10 @@
                     "parts": [
                       {
                         "type": "Text",
-                        "value": "And the docs"
+                        "value": "/review the docs"
                       }
-                    ]
+                    ],
+                    "skill": "review"
                   }
                 },
                 "life": {
@@ -2669,6 +2791,37 @@
           {
             "no": 48,
             "change": {
+              "type": "TurnLife",
+              "value": {
+                "turn": 19,
+                "life": {
+                  "type": "Failed",
+                  "value": {
+                    "reason": {
+                      "type": "SkillUnavailable",
+                      "value": {
+                        "skill": "review",
+                        "why": {
+                          "type": "Missing"
+                        }
+                      }
+                    },
+                    "agent_said": null,
+                    "remedy": {
+                      "type": "SignIn"
+                    }
+                  }
+                },
+                "end": {
+                  "type": "At",
+                  "value": 1800000000900
+                }
+              }
+            }
+          },
+          {
+            "no": 49,
+            "change": {
               "type": "TurnModel",
               "value": {
                 "turn": 19,
@@ -2680,7 +2833,7 @@
             }
           },
           {
-            "no": 49,
+            "no": 50,
             "change": {
               "type": "ItemAdded",
               "value": {
@@ -2767,7 +2920,7 @@
             }
           },
           {
-            "no": 50,
+            "no": 51,
             "change": {
               "type": "Appended",
               "value": {
@@ -2777,7 +2930,7 @@
             }
           },
           {
-            "no": 51,
+            "no": 52,
             "change": {
               "type": "ToolChanged",
               "value": {
@@ -2853,7 +3006,7 @@
             }
           },
           {
-            "no": 52,
+            "no": 53,
             "change": {
               "type": "OutputChanged",
               "value": {
@@ -2868,7 +3021,7 @@
             }
           },
           {
-            "no": 53,
+            "no": 54,
             "change": {
               "type": "ItemEnded",
               "value": {
@@ -2881,7 +3034,7 @@
             }
           },
           {
-            "no": 54,
+            "no": 55,
             "change": {
               "type": "Usage",
               "value": {
@@ -2892,7 +3045,7 @@
             }
           },
           {
-            "no": 55,
+            "no": 56,
             "change": {
               "type": "QuestionAsked",
               "value": {
@@ -2923,14 +3076,14 @@
             }
           },
           {
-            "no": 56,
+            "no": 57,
             "change": {
               "type": "QuestionGone",
               "value": 26
             }
           },
           {
-            "no": 57,
+            "no": 58,
             "change": {
               "type": "TurnSpent",
               "value": {
@@ -2970,7 +3123,7 @@
             }
           },
           {
-            "no": 58,
+            "no": 59,
             "change": {
               "type": "Spend",
               "value": {
@@ -4432,6 +4585,221 @@
           }
         }
       ]
+    },
+    {
+      "type": "Skills",
+      "value": {
+        "chat": "00000000-0000-0000-0000-000000000001",
+        "skills": [
+          {
+            "name": "brand",
+            "description": "The app's house style.",
+            "argument_hint": null,
+            "user_invocable": true,
+            "model_invocable": true,
+            "source": {
+              "type": "Embedded"
+            },
+            "problem": null
+          },
+          {
+            "name": "release",
+            "description": "Cut a release.",
+            "argument_hint": null,
+            "user_invocable": true,
+            "model_invocable": false,
+            "source": {
+              "type": "Folder",
+              "value": "/opt/app/skills/release"
+            },
+            "problem": null
+          },
+          {
+            "name": "notes",
+            "description": "Keep my notes.",
+            "argument_hint": null,
+            "user_invocable": false,
+            "model_invocable": true,
+            "source": {
+              "type": "Personal",
+              "value": "/home/user/.agents/skills/notes"
+            },
+            "problem": null
+          },
+          {
+            "name": "review",
+            "description": "Review the code.",
+            "argument_hint": "[file]",
+            "user_invocable": true,
+            "model_invocable": true,
+            "source": {
+              "type": "Project",
+              "value": "/work/.agents/skills/review"
+            },
+            "problem": null
+          },
+          {
+            "name": "broken-1",
+            "description": "",
+            "argument_hint": null,
+            "user_invocable": true,
+            "model_invocable": true,
+            "source": {
+              "type": "Folder",
+              "value": "/opt/app/skills/broken-1"
+            },
+            "problem": {
+              "type": "BadName"
+            }
+          },
+          {
+            "name": "broken-2",
+            "description": "",
+            "argument_hint": null,
+            "user_invocable": true,
+            "model_invocable": true,
+            "source": {
+              "type": "Folder",
+              "value": "/opt/app/skills/broken-2"
+            },
+            "problem": {
+              "type": "NameMismatch",
+              "value": {
+                "folder": "reviews"
+              }
+            }
+          },
+          {
+            "name": "broken-3",
+            "description": "",
+            "argument_hint": null,
+            "user_invocable": true,
+            "model_invocable": true,
+            "source": {
+              "type": "Folder",
+              "value": "/opt/app/skills/broken-3"
+            },
+            "problem": {
+              "type": "NoDescription"
+            }
+          },
+          {
+            "name": "broken-4",
+            "description": "",
+            "argument_hint": null,
+            "user_invocable": true,
+            "model_invocable": true,
+            "source": {
+              "type": "Folder",
+              "value": "/opt/app/skills/broken-4"
+            },
+            "problem": {
+              "type": "DescriptionTooLong"
+            }
+          },
+          {
+            "name": "broken-5",
+            "description": "",
+            "argument_hint": null,
+            "user_invocable": true,
+            "model_invocable": true,
+            "source": {
+              "type": "Folder",
+              "value": "/opt/app/skills/broken-5"
+            },
+            "problem": {
+              "type": "TooBig"
+            }
+          },
+          {
+            "name": "broken-6",
+            "description": "",
+            "argument_hint": null,
+            "user_invocable": true,
+            "model_invocable": true,
+            "source": {
+              "type": "Folder",
+              "value": "/opt/app/skills/broken-6"
+            },
+            "problem": {
+              "type": "Unsupported",
+              "value": "allowed-tools"
+            }
+          },
+          {
+            "name": "broken-7",
+            "description": "",
+            "argument_hint": null,
+            "user_invocable": true,
+            "model_invocable": true,
+            "source": {
+              "type": "Folder",
+              "value": "/opt/app/skills/broken-7"
+            },
+            "problem": {
+              "type": "ShellLines"
+            }
+          },
+          {
+            "name": "broken-8",
+            "description": "",
+            "argument_hint": null,
+            "user_invocable": true,
+            "model_invocable": true,
+            "source": {
+              "type": "Folder",
+              "value": "/opt/app/skills/broken-8"
+            },
+            "problem": {
+              "type": "NumberedArguments"
+            }
+          },
+          {
+            "name": "broken-9",
+            "description": "",
+            "argument_hint": null,
+            "user_invocable": true,
+            "model_invocable": true,
+            "source": {
+              "type": "Folder",
+              "value": "/opt/app/skills/broken-9"
+            },
+            "problem": {
+              "type": "BadFrontmatter",
+              "value": "mapping values are not allowed here"
+            }
+          },
+          {
+            "name": "broken-10",
+            "description": "",
+            "argument_hint": null,
+            "user_invocable": true,
+            "model_invocable": true,
+            "source": {
+              "type": "Folder",
+              "value": "/opt/app/skills/broken-10"
+            },
+            "problem": {
+              "type": "Unreadable",
+              "value": "Permission denied (os error 13)"
+            }
+          },
+          {
+            "name": "broken-11",
+            "description": "",
+            "argument_hint": null,
+            "user_invocable": true,
+            "model_invocable": true,
+            "source": {
+              "type": "Folder",
+              "value": "/opt/app/skills/broken-11"
+            },
+            "problem": {
+              "type": "Missing"
+            }
+          }
+        ]
+      }
     },
     {
       "type": "Usage",

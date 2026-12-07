@@ -4,8 +4,8 @@
 //! sample values are other tests' too.
 
 use crate::directive::{RefusedCall, ToolDirective};
-use crate::event::{RelayChange, Serving, ToolEvent};
-use crate::ids::{CallId, JobId};
+use crate::event::{RelayChange, Serving, SkillEvent, ToolEvent};
+use crate::ids::{CallId, JobId, SkillRequest};
 use crate::mcp::Key;
 use crate::tool::{
     Action, CafTool, Cut, DecidedBy, Decision, Diff, DiffLine, Ending, Hunk, Image, LineChange,
@@ -57,6 +57,7 @@ use crate::settings::{
     Choice, KnownSettings, LearnFailure, ModelUsed, Setting, SettingChoice, SettingForm,
     SettingKind, SettingValue, Settings,
 };
+use crate::skill::{SkillChoice, SkillInfo, SkillLoad, SkillProblem, SkillSource};
 use crate::time::{End, Mono, Now, Wall, Window};
 use crate::usage::{
     BadQuery, Bucket, ChatCounts, Estimate, LedgerLine, ModelPrice, ModelTokens, PriceLayer,
@@ -692,6 +693,97 @@ fn given() -> crate::tool::GivenTools {
 
 /// Adds one of every type CAF writes to `s`, but for those that have no
 /// values (`NoAppItems`).
+/// Skills: what's known of them, and what the core asks of the tools
+/// driver and hears back.
+fn skills(s: &mut Samples) {
+    let chat = ChatId::from_number(1);
+    let review = SkillInfo::new(
+        "review",
+        "Review the code.",
+        SkillSource::Project("/work/.agents/skills/review".into()),
+    )
+    .with_argument_hint("[file]");
+    let broken = SkillInfo::new("Review", "", SkillSource::Embedded)
+        .user_only()
+        .with_problem(SkillProblem::NameMismatch {
+            folder: "review".into(),
+        });
+    s.both(&review);
+    s.both(&broken);
+    s.both(&SkillSource::Folder("/opt/app/skills/release".into()));
+    s.both(&SkillProblem::Unsupported("allowed-tools".into()));
+    s.both(&SkillChoice::only(["review"]));
+    s.both(&SkillChoice::None);
+    s.both(&Tools::caf([CafTool::Read]).with_skills(SkillChoice::only(["review"])));
+    s.both(&SkillRequest(3));
+    s.both(&SkillLoad::Loaded {
+        text: "Base directory for this skill: /work/.agents/skills/review\n\nReview it.".into(),
+    });
+    s.both(&SkillLoad::Unknown {
+        suggestion: Some("review".into()),
+    });
+    s.both(&SkillLoad::Unusable(SkillProblem::ShellLines));
+    s.both(&SkillLoad::Failed("Permission denied (os error 13)".into()));
+    s.both(&SkillEvent::Read {
+        skills: Err("reading them took longer than 3 s".into()),
+    });
+    s.written(
+        &Event::<crate::chat::NoAppItems>::Skills {
+            chat,
+            event: SkillEvent::Read {
+                skills: Ok(vec![review.clone(), broken.clone()]),
+            },
+        },
+        true,
+    );
+    s.written(
+        &Event::<crate::chat::NoAppItems>::Skills {
+            chat,
+            event: SkillEvent::Loaded {
+                request: SkillRequest(3),
+                load: SkillLoad::Gone,
+            },
+        },
+        true,
+    );
+    s.written(
+        &ToolDirective::ReadSkills {
+            chat,
+            cwd: "/work".into(),
+            choice: SkillChoice::All,
+            trust_project: true,
+        },
+        true,
+    );
+    s.written(
+        &ToolDirective::LoadSkill {
+            chat,
+            request: SkillRequest(3),
+            name: "review".into(),
+            args: "src/lib.rs".into(),
+        },
+        true,
+    );
+    s.both(&CafTool::Skill);
+    s.both(&Action::UseSkill {
+        skill: "review".into(),
+    });
+    s.both(&Note::SkillsUnread {
+        why: "reading them took longer than 3 s".into(),
+    });
+    s.both(&FailureReason::SkillUnavailable {
+        skill: "review".into(),
+        why: SkillProblem::Missing,
+    });
+    let mut ran = UserMessage::text("/review src/lib.rs");
+    ran.skill = Some("review".into());
+    s.both(&ran);
+    s.both(&ToViewer::<crate::chat::NoAppItems>::Skills {
+        chat,
+        skills: vec![review, broken],
+    });
+}
+
 pub(crate) fn every_type(s: &mut Samples) {
     // time
     s.both(&now());
@@ -883,6 +975,7 @@ pub(crate) fn every_type(s: &mut Samples) {
     s.both(&JobId(2));
     s.both(&Action::Stop { job: JobId(2) });
     s.both(&CafTool::TaskStop);
+    skills(s);
     s.written(
         &HostCommand::<crate::chat::NoAppItems>::Notify {
             chat: ChatId::from_number(1),
@@ -1066,6 +1159,7 @@ pub(crate) fn every_type(s: &mut Samples) {
     }];
     open.tools = Tools::caf([CafTool::Read, CafTool::Write]);
     s.both(&open);
+    s.both(&open.clone().trusting_project());
     s.both(&SessionChoice::New);
     s.both(&Refused::QueueFull);
     s.both(&Refused::ToolsNotServed);
@@ -1212,6 +1306,11 @@ pub(crate) fn every_type(s: &mut Samples) {
     s.both(
         &RestoreChat::new(ChatId::from_number(1), Shelf("work".into()))
             .with_tools(Tools::caf(CafTool::ALL)),
+    );
+    s.both(
+        &RestoreChat::new(ChatId::from_number(1), Shelf("work".into()))
+            .with_tools(Tools::none().with_skills(SkillChoice::None))
+            .trusting_project(),
     );
     s.both(&SavedChat {
         shelf: Shelf("work".into()),
@@ -1534,7 +1633,7 @@ fn enums_are_type_then_value() {
         both(&Change::TurnAdded(turn())),
         json!({ "type": "TurnAdded", "value": {
             "id": 2,
-            "starter": { "type": "User", "value": { "parts": [{ "type": "Text", "value": "hi" }] } },
+            "starter": { "type": "User", "value": { "parts": [{ "type": "Text", "value": "hi" }], "skill": null } },
             "life": { "type": "Finished" },
             "window": { "start": 1_800_000_000_000_i64, "end": { "type": "Open" } },
             "items": [{

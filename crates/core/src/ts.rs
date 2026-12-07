@@ -75,12 +75,12 @@ mod tests {
     };
     use crate::event::{
         AgentEvent, Event, Exit, HostCommand, PolicyAnswer, RelayChange, Serving, SetupEvent,
-        StorageEvent, ToolEvent,
+        SkillEvent, StorageEvent, ToolEvent,
     };
     use crate::host::{Grouping, Host, Limits, Shows, Timers};
     use crate::ids::{
         AgentName, AgentSessionId, CallId, ChangeNo, ChatId, ConnectionId, ItemId, JobId,
-        QuestionId, Shelf, Ticket, TurnId,
+        QuestionId, Shelf, SkillRequest, Ticket, TurnId,
     };
     use crate::install::{
         Artifact, Bundled, Edit, EnvValue, FilePatch, Install, LinkFrom, Needs, NpmPackage, Patch,
@@ -100,6 +100,7 @@ mod tests {
         SettingKind, SettingValue, Settings,
     };
     use crate::shape::{Samples, every_type, traces};
+    use crate::skill::{SkillChoice, SkillInfo, SkillLoad, SkillProblem, SkillSource};
     use crate::time::{End, Mono, Now, Wall, Window};
     use crate::tool::{
         Action, AppToolSpec, CafTool, Cut, DecidedBy, Decision, Diff, DiffLine, Ending,
@@ -262,6 +263,7 @@ mod tests {
             RelayChange,
             Serving,
             SetupEvent,
+            SkillEvent,
             StorageEvent,
             ToolEvent,
             // host
@@ -301,6 +303,7 @@ mod tests {
             JobId,
             QuestionId,
             Shelf,
+            SkillRequest,
             Ticket,
             TurnId,
             // profiles
@@ -326,6 +329,12 @@ mod tests {
             LimitWindow,
             ProfileLimits,
             WindowKind,
+            // skill
+            SkillChoice,
+            SkillInfo,
+            SkillLoad,
+            SkillProblem,
+            SkillSource,
             // time
             End,
             Mono,

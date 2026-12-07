@@ -209,7 +209,10 @@ fn the_host_is_refused_what_cant_be_done() {
         Err(Refused::NoSuchChat)
     );
     assert_eq!(
-        script.send_message(CHAT, UserMessage { parts: vec![] }).0,
+        script.send_message(CHAT, UserMessage {
+            parts: vec![],
+            skill: None,
+        }).0,
         Err(Refused::Unsupported)
     );
     let command = UserMessage {
@@ -217,6 +220,7 @@ fn the_host_is_refused_what_cant_be_done() {
             Part::Text("/compact".to_owned()),
             Part::Text("and this".to_owned()),
         ],
+        skill: None,
     };
     assert_eq!(
         script.send_message(CHAT, command).0,
@@ -262,7 +266,10 @@ fn closing_an_unsaved_chat_archives_it_until_its_unarchived_or_sent_to() {
 
     // A message that can't go leaves it archived.
     assert_eq!(
-        script.send_message(CHAT, UserMessage { parts: vec![] }).0,
+        script.send_message(CHAT, UserMessage {
+            parts: vec![],
+            skill: None,
+        }).0,
         Err(Refused::Unsupported)
     );
     assert_eq!(script.chat(CHAT)["archived"], archived);

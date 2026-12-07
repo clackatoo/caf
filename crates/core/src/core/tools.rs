@@ -1783,6 +1783,16 @@ pub(super) fn action_of(
                 .ok_or_else(|| no_task(id))?;
             Action::Stop { job: JobId(job) }
         }
+        CafTool::Skill => {
+            let skill = needed("skill")?.trim();
+            if skill.is_empty() {
+                return Err("`skill` is empty.".to_owned());
+            }
+            text("args")?;
+            Action::UseSkill {
+                skill: skill.to_owned(),
+            }
+        }
     })
 }
 
@@ -1842,6 +1852,7 @@ pub(super) fn title_of(action: &Action, cwd: &str) -> String {
             }
         }
         Action::Stop { job } => format!("Stop task {}", job.0),
+        Action::UseSkill { skill } => format!("Use skill {skill}"),
         Action::Tool { name } => name.clone(),
     };
     agent_text(&title, MOST_TITLE)

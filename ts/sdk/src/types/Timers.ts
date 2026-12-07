@@ -85,4 +85,11 @@ save?: Duration,
  * longer than Claude Code's 60 s for each call.
  * Recordings made before it was added read as the default.
  */
-mcp_start?: Duration, };
+mcp_start?: Duration, 
+/**
+ * How long a chat's agent session waits to open while its skills are
+ * read. Past it, the session opens without them, and the chat says
+ * so ([`Note::SkillsUnread`](crate::chat::Note::SkillsUnread)). 3 s.
+ * Recordings made before it was added read as the default.
+ */
+skills_read?: Duration, };

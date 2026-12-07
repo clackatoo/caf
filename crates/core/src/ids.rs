@@ -129,6 +129,13 @@ id! {
     JobId
 }
 id! {
+    /// A request to load one of a chat's skills, for the user's `/name`
+    /// ([`ToolDirective::LoadSkill`](crate::directive::ToolDirective::LoadSkill)):
+    /// its answer quotes it. One run's, like a [`Ticket`], and never given
+    /// twice in a run.
+    SkillRequest
+}
+id! {
     /// A change in a chat's numbered list of changes. Viewers say how far
     /// they've read with it.
     ChangeNo

@@ -10,6 +10,7 @@ import type { Outcome } from "./Outcome.ts";
 import type { RequestNo } from "./RequestNo.ts";
 import type { Rights } from "./Rights.ts";
 import type { SavedChat } from "./SavedChat.ts";
+import type { SkillInfo } from "./SkillInfo.ts";
 import type { Summary } from "./Summary.ts";
 
 /**
@@ -66,7 +67,16 @@ changes: Array<Numbered>, } } | { "type": "Ended", "value": {
 /**
  * The chat.
  */
-chat: ChatId, } } | { "type": "Agents", "value": Array<AgentStatus> } | { "type": "Saved", "value": Array<SavedChat> } | { "type": "Done", "value": { 
+chat: ChatId, } } | { "type": "Agents", "value": Array<AgentStatus> } | { "type": "Saved", "value": Array<SavedChat> } | { "type": "Skills", "value": { 
+/**
+ * The chat.
+ */
+chat: ChatId, 
+/**
+ * Its skills, in the order the model is told of them, those that
+ * can't be used included.
+ */
+skills: Array<SkillInfo>, } } | { "type": "Done", "value": { 
 /**
  * The viewer's number for it.
  */

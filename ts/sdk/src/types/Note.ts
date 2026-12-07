@@ -38,4 +38,8 @@ changed: Array<ToolNamed>,
 /**
  * The tools the session had and isn't served now.
  */
-removed: Array<ToolNamed>, } };
+removed: Array<ToolNamed>, } } | { "type": "SkillsUnread", "value": { 
+/**
+ * Why, in CAF's own words.
+ */
+why: string, } };

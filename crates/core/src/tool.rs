@@ -81,6 +81,7 @@ use serde::{Deserialize, Serialize};
 use crate::chat::{AppItem, NoAppItems};
 use crate::event::Exit;
 use crate::ids::JobId;
+use crate::skill::SkillChoice;
 
 /// The most of a [`Text`] kept, in bytes: its start.
 pub const MOST_TEXT: usize = 64 * 1024;
@@ -387,7 +388,9 @@ pub enum ServedTool {
 ///
 /// A chat given Bash is served TaskStop too, just after it, as Bash's
 /// background jobs need it; and so is one given any of the app's tools,
-/// which may answer early and go on as jobs, after CAF's others.
+/// which may answer early and go on as jobs, after CAF's others. A chat
+/// with skills is served Skill ([`CafTool::Skill`]), last of CAF's, even
+/// if it's given none of CAF's others.
 #[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -402,6 +405,12 @@ pub struct Tools {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     pub app: Vec<String>,
+    /// Which of the app's skills it may use ([`skill`](crate::skill)): all
+    /// of them, by default. Recordings made before it was added read as
+    /// the default.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(as = "Option<SkillChoice>", optional))]
+    pub skills: SkillChoice,
 }
 
 impl Tools {
@@ -423,6 +432,7 @@ impl Tools {
         Self {
             caf,
             app: Vec::new(),
+            skills: SkillChoice::All,
         }
     }
 
@@ -439,7 +449,15 @@ impl Tools {
         self
     }
 
-    /// Whether there are none.
+    /// The same, choosing these of the app's skills.
+    #[must_use]
+    pub fn with_skills(mut self, skills: SkillChoice) -> Self {
+        self.skills = skills;
+        self
+    }
+
+    /// Whether there are none of CAF's tools or the app's. Skills don't
+    /// count: whether a chat has any is known only once they're read.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.caf.is_empty() && self.app.is_empty()
@@ -581,20 +599,25 @@ pub enum CafTool {
     Bash,
     /// Stops one of the chat's background jobs. Served with Bash.
     TaskStop,
+    /// Uses one of the chat's skills ([`skill`](crate::skill)). Never
+    /// chosen: served to every chat with skills, and to no other, so it's
+    /// not in [`CafTool::ALL`].
+    Skill,
 }
 
 impl CafTool {
-    /// What it says of itself: Read and TaskStop are read-only, Edit and
-    /// Write destructive, Bash destructive and open-world; and their kinds.
+    /// What it says of itself: Read, TaskStop and Skill are read-only,
+    /// Edit and Write destructive, Bash destructive and open-world; and
+    /// their kinds, Skill's being Read.
     #[must_use]
     pub fn hints(self) -> Hints {
         let (read_only, destructive, open_world) = match self {
-            CafTool::Read | CafTool::TaskStop => (true, false, false),
+            CafTool::Read | CafTool::TaskStop | CafTool::Skill => (true, false, false),
             CafTool::Edit | CafTool::Write => (false, true, false),
             CafTool::Bash => (false, true, true),
         };
         let kind = match self {
-            CafTool::Read => ToolKind::Read,
+            CafTool::Read | CafTool::Skill => ToolKind::Read,
             CafTool::Edit | CafTool::Write => ToolKind::Edit,
             CafTool::Bash => ToolKind::Execute,
             CafTool::TaskStop => ToolKind::Other,
@@ -607,7 +630,8 @@ impl CafTool {
         }
     }
 
-    /// Every one of CAF's own tools.
+    /// Every one of CAF's own tools an app may give a chat: all but
+    /// Skill, which CAF gives a chat with skills.
     pub const ALL: [Self; 5] = [
         Self::Read,
         Self::Edit,
@@ -617,10 +641,12 @@ impl CafTool {
     ];
 
     /// The tool CAF serves as `name`, such as `Read`, if it's one of its
-    /// own.
+    /// own: Skill included.
     #[must_use]
     pub fn named(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|tool| tool.name() == name)
+        (Self::ALL.into_iter())
+            .chain([Self::Skill])
+            .find(|tool| tool.name() == name)
     }
 
     /// Its name, as CAF serves it, such as `Read`.
@@ -632,6 +658,7 @@ impl CafTool {
             Self::Write => "Write",
             Self::Bash => "Bash",
             Self::TaskStop => "TaskStop",
+            Self::Skill => "Skill",
         }
     }
 }
@@ -680,6 +707,12 @@ pub enum Action {
         /// The job.
         job: JobId,
     },
+    /// Use one of the chat's skills: what's given it, if anything, is the
+    /// call's [`input`](ToolCall::input)'s `args`.
+    UseSkill {
+        /// The skill, by name, as the model wrote it.
+        skill: String,
+    },
     /// Any tool that isn't CAF's own: its input is the call's
     /// [`input`](ToolCall::input).
     Tool {
@@ -689,13 +722,14 @@ pub enum Action {
 }
 
 impl Action {
-    /// The kind of tool that does it: Read is [`ToolKind::Read`], Edit and
-    /// Write are [`ToolKind::Edit`], Run is [`ToolKind::Execute`], and
-    /// Stop and another tool are [`ToolKind::Other`].
+    /// The kind of tool that does it: Read and UseSkill are
+    /// [`ToolKind::Read`], Edit and Write are [`ToolKind::Edit`], Run is
+    /// [`ToolKind::Execute`], and Stop and another tool are
+    /// [`ToolKind::Other`].
     #[must_use]
     pub fn kind(&self) -> ToolKind {
         match self {
-            Self::Read { .. } => ToolKind::Read,
+            Self::Read { .. } | Self::UseSkill { .. } => ToolKind::Read,
             Self::Edit { .. } | Self::Write { .. } => ToolKind::Edit,
             Self::Run { .. } => ToolKind::Execute,
             Self::Stop { .. } | Self::Tool { .. } => ToolKind::Other,

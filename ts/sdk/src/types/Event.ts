@@ -9,6 +9,7 @@ import type { ProfileLimits } from "./ProfileLimits.ts";
 import type { RelayChange } from "./RelayChange.ts";
 import type { Serving } from "./Serving.ts";
 import type { SetupEvent } from "./SetupEvent.ts";
+import type { SkillEvent } from "./SkillEvent.ts";
 import type { StorageEvent } from "./StorageEvent.ts";
 import type { Ticket } from "./Ticket.ts";
 import type { ToolEvent } from "./ToolEvent.ts";
@@ -71,4 +72,12 @@ chat: ChatId,
 /**
  * What happened.
  */
-change: RelayChange, } };
+change: RelayChange, } } | { "type": "Skills", "value": { 
+/**
+ * The chat.
+ */
+chat: ChatId, 
+/**
+ * What happened.
+ */
+event: SkillEvent, } };

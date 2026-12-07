@@ -20,7 +20,7 @@ use crate::agent::{
 use crate::change::{Change, Numbered};
 use crate::chat::{
     Chat, ChatState, Compacted, Cost, Failure, FailureReason, Incompatible, Item, ItemKind, Lost,
-    Note, Remedy, Starter, ToolCall, ToolKind, ToolStatus, Turn, TurnLife, Unknown, Usage,
+    Note, Part, Remedy, Starter, ToolCall, ToolKind, ToolStatus, Turn, TurnLife, Unknown, Usage,
     UserMessage,
 };
 use crate::core::{Refused, SessionChoice};
@@ -36,6 +36,7 @@ use crate::question::{
 };
 use crate::save::{CannotRestore, Header, SavedChat, SavedState};
 use crate::settings::{KnownSettings, LearnFailure, ModelUsed, SettingChoice};
+use crate::skill::{SkillChoice, SkillInfo, SkillProblem, SkillSource};
 use crate::shape::{account_limits, model_price, settings, spend, turn_usage};
 use crate::time::{End, Wall, Window};
 use crate::tool::{
@@ -331,6 +332,20 @@ fn chat() -> Chat {
         thinking,
     ];
     items.extend(tools);
+    // The model using a skill: 15 to 48 are taken.
+    let mut skill = tool(ToolKind::Read, ToolStatus::Done);
+    skill.title = "Use skill review".into();
+    skill.origin = Origin::Caf(CafTool::Skill);
+    skill.action = Some(Action::UseSkill {
+        skill: "review".into(),
+    });
+    skill.input = Some(json!({ "skill": "review", "args": "src/lib.rs" }));
+    skill.input_cut = None;
+    skill.result = vec![Piece::Text(Text {
+        text: "Base directory for this skill: /work/.agents/skills/review\n\nReview the code.".into(),
+        cut: None,
+    })];
+    items.push(item(50, ended(125, 126), ItemKind::Tool(Box::new(skill))));
     items.push(item(15, ended(130, 130), ItemKind::Compacted(Compacted {})));
     items.push(item(
         16,
@@ -369,11 +384,14 @@ fn chat() -> Chat {
                 "Render old style",
             )],
         },
+        Note::SkillsUnread {
+            why: "reading them took longer than 3 s".into(),
+        },
     ];
     // 24 to 34 are taken, so the newer notes follow.
     let notes = (notes
         .into_iter()
-        .zip([21, 22, 23, 41, 42, 43, 44, 45, 46, 47, 48]))
+        .zip([21, 22, 23, 41, 42, 43, 44, 45, 46, 47, 48, 49]))
     .map(|(note, id)| item(id, ended(300, 300), ItemKind::Note(note)))
     .collect();
     let mut imported = turn(
@@ -527,6 +545,10 @@ fn changes() -> Vec<Change> {
         FailureReason::BadAnswer,
         FailureReason::SettingNotApplied,
         FailureReason::Other,
+        FailureReason::SkillUnavailable {
+            skill: "review".into(),
+            why: SkillProblem::Missing,
+        },
     ];
     let remedies = [
         Some(Remedy::SendAgain),
@@ -556,7 +578,10 @@ fn changes() -> Vec<Change> {
     changes.push(Change::Archived(None));
     changes.push(Change::TurnAdded(turn(
         30,
-        Starter::User(UserMessage::text("And the docs")),
+        Starter::User(UserMessage {
+            parts: vec![Part::Text("/review the docs".into())],
+            skill: Some("review".into()),
+        }),
         TurnLife::Waiting,
         open(700),
         Vec::new(),
@@ -779,7 +804,12 @@ fn version_1() -> Sample {
         open(
             2,
             SessionChoice::Continue(AgentSessionId("s1".into())),
-            Tools::none(),
+            Tools::none().with_skills(SkillChoice::only(["review"])),
+        ),
+        open(
+            25,
+            SessionChoice::New,
+            Tools::none().with_skills(SkillChoice::None),
         ),
         FromViewer::Send {
             request: RequestNo(3),
@@ -920,6 +950,10 @@ fn version_1() -> Sample {
         },
         ToViewer::Agents(agents()),
         ToViewer::Saved(saved()),
+        ToViewer::Skills {
+            chat: ChatId::from_number(1),
+            skills: skills(),
+        },
         ToViewer::Usage {
             request: RequestNo(22),
             summary: Box::new(usage),
@@ -936,6 +970,56 @@ fn version_1() -> Sample {
         from_viewer,
         to_viewer,
     }
+}
+
+/// Skills from every source, and one that can't be used for every
+/// reason.
+fn skills() -> Vec<SkillInfo> {
+    let problems = [
+        SkillProblem::BadName,
+        SkillProblem::NameMismatch {
+            folder: "reviews".into(),
+        },
+        SkillProblem::NoDescription,
+        SkillProblem::DescriptionTooLong,
+        SkillProblem::TooBig,
+        SkillProblem::Unsupported("allowed-tools".into()),
+        SkillProblem::ShellLines,
+        SkillProblem::NumberedArguments,
+        SkillProblem::BadFrontmatter("mapping values are not allowed here".into()),
+        SkillProblem::Unreadable("Permission denied (os error 13)".into()),
+        SkillProblem::Missing,
+    ];
+    let mut skills = vec![
+        SkillInfo::new("brand", "The app's house style.", SkillSource::Embedded),
+        SkillInfo::new(
+            "release",
+            "Cut a release.",
+            SkillSource::Folder("/opt/app/skills/release".into()),
+        )
+        .user_only(),
+        SkillInfo::new(
+            "notes",
+            "Keep my notes.",
+            SkillSource::Personal("/home/user/.agents/skills/notes".into()),
+        )
+        .model_only(),
+        SkillInfo::new(
+            "review",
+            "Review the code.",
+            SkillSource::Project("/work/.agents/skills/review".into()),
+        )
+        .with_argument_hint("[file]"),
+    ];
+    skills.extend(problems.into_iter().zip(1..).map(|(problem, no)| {
+        SkillInfo::new(
+            format!("broken-{no}"),
+            "",
+            SkillSource::Folder(format!("/opt/app/skills/broken-{no}").into()),
+        )
+        .with_problem(problem)
+    }));
+    skills
 }
 
 /// Saved chats, one in each state, failed for every reason.

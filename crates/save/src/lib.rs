@@ -162,9 +162,18 @@ mod common;
 ///    [`Entry::Given`]), and the note that
 ///    they changed since ([`Note::ToolsChanged`](caf_core::chat::Note::ToolsChanged)):
 ///    additions, read from an older version's save as not known.
+/// 10. skills: the skill a message ran
+///     ([`UserMessage::skill`](caf_core::chat::UserMessage::skill)), the
+///     model's calls to Skill ([`CafTool::Skill`](caf_core::tool::CafTool::Skill),
+///     [`Action::UseSkill`](caf_core::tool::Action::UseSkill)), a message
+///     that failed as its skill couldn't be loaded
+///     ([`FailureReason::SkillUnavailable`](caf_core::chat::FailureReason::SkillUnavailable)),
+///     and the note that a chat's skills couldn't be read
+///     ([`Note::SkillsUnread`](caf_core::chat::Note::SkillsUnread)):
+///     additions, read from an older version's save as no skill.
 ///
 /// [`FailureReason::SettingNotApplied`]: caf_core::chat::FailureReason::SettingNotApplied
-pub const VERSION: u32 = 9;
+pub const VERSION: u32 = 10;
 
 /// How hard to compress.
 #[non_exhaustive]

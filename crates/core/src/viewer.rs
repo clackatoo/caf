@@ -79,6 +79,7 @@ use crate::ids::{AgentName, ChangeNo, ChatId, QuestionId, Shelf, TurnId};
 use crate::question::Answer;
 use crate::save::{CannotRestore, SavedChat};
 use crate::settings::SettingChoice;
+use crate::skill::SkillInfo;
 use crate::time::Wall;
 use crate::tool::Tools;
 use crate::usage::{BadQuery, ModelPrice, Summary, UsageQuery};
@@ -332,6 +333,16 @@ pub enum ToViewer<A: AppItem = NoAppItems> {
     /// time. Each says what it is with its header, which holds the app's
     /// [label](crate::chat::AppData::label) but never the app's data.
     Saved(Vec<SavedChat>),
+    /// A chat's skills, whenever they're read: as its agent session opens,
+    /// each time it does. To every viewer, for every chat, watched or
+    /// not.
+    Skills {
+        /// The chat.
+        chat: ChatId,
+        /// Its skills, in the order the model is told of them, those that
+        /// can't be used included.
+        skills: Vec<SkillInfo>,
+    },
     /// How a request went.
     Done {
         /// The viewer's number for it.

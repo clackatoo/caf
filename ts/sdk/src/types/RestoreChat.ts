@@ -33,4 +33,11 @@ instructions: string | null,
  * [`OpenChat::tools`](crate::OpenChat::tools): given again, as they
  * aren't saved. Recordings made before it was added read as none.
  */
-tools: Tools, };
+tools: Tools, 
+/**
+ * Whether it trusts its project, as
+ * [`OpenChat::trust_project`](crate::OpenChat::trust_project): given
+ * again, as it isn't saved. Recordings made before it was added read
+ * as false.
+ */
+trust_project?: boolean, };

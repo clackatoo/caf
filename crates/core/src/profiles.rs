@@ -1494,6 +1494,7 @@ fn tool_uses(tools: &[CafTool], app: bool) -> String {
                     "stop background commands"
                 }
                 CafTool::TaskStop => "stop background tasks",
+                CafTool::Skill => "use skills",
             };
             format!("{does} ({})", tool.name())
         })

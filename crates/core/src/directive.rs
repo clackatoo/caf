@@ -10,10 +10,11 @@ use std::path::PathBuf;
 
 use crate::agent::SpawnCommand;
 use crate::chat::{AppData, AppItem, NoAppData, NoAppItems};
-use crate::ids::{CallId, ChangeNo, ChatId, ItemId, Shelf, Ticket};
+use crate::ids::{CallId, ChangeNo, ChatId, ItemId, Shelf, SkillRequest, Ticket};
 use crate::install::{Install, LinkFrom, Patch, SignedInAs};
 use crate::limits::ProfileLimits;
 use crate::save::{Entry, Header, Saved};
+use crate::skill::SkillChoice;
 use crate::time::{Mono, Wall};
 use crate::tool::{Action, CafTool, Hints, Origin};
 use crate::usage::LedgerLine;
@@ -326,6 +327,40 @@ pub enum ToolDirective {
     Unserve {
         /// The chat.
         chat: ChatId,
+    },
+    /// Read the chat's skills, from the app's sources, and report them
+    /// ([`SkillEvent::Read`](crate::event::SkillEvent::Read)), or why
+    /// they couldn't be read: sent as the chat's agent session is about
+    /// to open, which waits for the answer, for at most
+    /// [`Timers::skills_read`](crate::host::Timers::skills_read). Read
+    /// off the driver's main loop, so a slow disk holds up no other chat.
+    /// From then on, the chat's skills are what was read: the driver
+    /// loads each from where it was found, and uses no other.
+    ReadSkills {
+        /// The chat.
+        chat: ChatId,
+        /// Its folder: where its project's skills are looked for.
+        cwd: PathBuf,
+        /// Which skills it may use.
+        choice: SkillChoice,
+        /// Whether it trusts its project: if not, its project's skills
+        /// aren't read.
+        trust_project: bool,
+    },
+    /// Load one of the chat's skills, `name`, for the user's `/name`, given
+    /// `args`, and report what that came to
+    /// ([`SkillEvent::Loaded`](crate::event::SkillEvent::Loaded)), quoting
+    /// `request`. The model's own use of a skill is a call to Skill
+    /// ([`CafTool::Skill`]), run as any other call is.
+    LoadSkill {
+        /// The chat.
+        chat: ChatId,
+        /// This request, which the answer quotes.
+        request: SkillRequest,
+        /// The skill, by name.
+        name: String,
+        /// What the user gave it: the rest of their message.
+        args: String,
     },
 }
 

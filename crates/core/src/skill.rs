@@ -1,0 +1,303 @@
+//! Skills: instructions the app or the user wrote down for the agent, which
+//! it reads when it needs them.
+//!
+//! A skill is a folder holding a `SKILL.md`, in the Agent Skills format:
+//! YAML frontmatter, with the skill's `name` and `description`, and then
+//! its body, in Markdown. The app gives CAF the places to find them as it
+//! starts (in the tokio kit, `Config::skills`), and each chat chooses
+//! among them ([`Tools::skills`](crate::Tools::skills)).
+//!
+//! # Who reads them
+//!
+//! The core never touches a file. As a chat's session is about to open,
+//! it asks the tools driver for the chat's catalogue
+//! ([`ToolDirective::ReadSkills`](crate::directive::ToolDirective::ReadSkills)),
+//! and waits for the answer ([`SkillEvent::Read`](crate::event::SkillEvent::Read))
+//! before opening the session, for at most
+//! [`Timers::skills_read`](crate::host::Timers::skills_read): past it, the
+//! session opens without skills, and the chat says so
+//! ([`Note::SkillsUnread`](crate::chat::Note::SkillsUnread)). What the
+//! core knows of each skill is its [`SkillInfo`]: never its body, nor its
+//! files.
+//!
+//! # How they're used
+//!
+//! - **The model** is told of the skills it may use in its system prompt
+//!   ([`listing`]), and uses one with CAF's tool `Skill`
+//!   ([`CafTool::Skill`](crate::tool::CafTool::Skill)), which is served to
+//!   any chat with skills. It runs without asking anyone, as it only
+//!   reads.
+//! - **The user** uses one by starting a message with `/name`, then what
+//!   to give it: the core asks the tools driver to load it
+//!   ([`ToolDirective::LoadSkill`](crate::directive::ToolDirective::LoadSkill)),
+//!   and sends the agent what the user typed with the skill's text. The
+//!   message is kept as typed, marked with the skill it ran
+//!   ([`UserMessage::skill`](crate::chat::UserMessage::skill)).
+//!
+//! # What's saved
+//!
+//! Nothing but that mark. Which skills a chat may use, and whether it
+//! trusts its project's, are given again when it's restored, and the
+//! catalogue is read again as its session opens.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+/// The most a skill's `SKILL.md` may be, in bytes: a bigger one is listed,
+/// but can't be used ([`SkillProblem::TooBig`]).
+pub const MOST_SKILL_FILE: usize = 64 << 10;
+
+/// The most skills a chat may have, from all its sources: past it, the
+/// rest are left out, in the order they're found.
+pub const MOST_SKILLS: usize = 256;
+
+/// The most skills a chat may have from its project
+/// ([`SkillSource::Project`]), of [`MOST_SKILLS`].
+pub const MOST_PROJECT_SKILLS: usize = 128;
+
+/// The most folders looked in to find a chat's skills, from all its
+/// sources: past it, no more are looked in.
+pub const MOST_SKILL_FOLDERS: usize = 2048;
+
+/// The most one skill embedded in the app may be, in bytes, its files all
+/// told.
+pub const MOST_EMBEDDED_SKILL: usize = 16 << 20;
+
+/// The longest a skill's name may be, in bytes.
+pub const MOST_SKILL_NAME: usize = 64;
+
+/// The longest a skill's description may be, in characters.
+pub const MOST_SKILL_DESCRIPTION: usize = 1024;
+
+/// The most the listing of a chat's skills in its system prompt may be,
+/// in bytes ([`listing`]).
+pub const MOST_SKILL_LISTING: usize = 8 << 10;
+
+/// What the core and viewers know of one of a chat's skills: what it's
+/// called and what it's for, never its body.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct SkillInfo {
+    /// Its name, as the model and the user use it: `/name`. That of its
+    /// folder, or, for one whose `SKILL.md` can't be read, the folder's.
+    pub name: String,
+    /// What it's for, as its `SKILL.md` says: what the model chooses by.
+    /// Empty if it says nothing, or can't be read.
+    pub description: String,
+    /// What to give it, as its `argument-hint` says, such as `[file]`: for
+    /// the user, beside `/name`.
+    pub argument_hint: Option<String>,
+    /// Whether the user may use it, with `/name`: unless its
+    /// `user-invocable` is false.
+    pub user_invocable: bool,
+    /// Whether the model may use it, and is told of it: unless its
+    /// `disable-model-invocation` is true.
+    pub model_invocable: bool,
+    /// Where it came from.
+    pub source: SkillSource,
+    /// Why it can't be used, if it can't. A skill that can't be used is
+    /// still listed, so the user can see why, but the model is never told
+    /// of it.
+    pub problem: Option<SkillProblem>,
+}
+
+impl SkillInfo {
+    /// The skill `name`, for what `description` says, from `source`: the
+    /// user and the model may both use it, it takes no hint, and nothing's
+    /// wrong with it.
+    #[must_use]
+    pub fn new(
+        name: impl Into<String>,
+        description: impl Into<String>,
+        source: SkillSource,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            description: description.into(),
+            argument_hint: None,
+            user_invocable: true,
+            model_invocable: true,
+            source,
+            problem: None,
+        }
+    }
+
+    /// The same, with `hint` for what to give it.
+    #[must_use]
+    pub fn with_argument_hint(mut self, hint: impl Into<String>) -> Self {
+        self.argument_hint = Some(hint.into());
+        self
+    }
+
+    /// The same, which only the user may use.
+    #[must_use]
+    pub fn user_only(mut self) -> Self {
+        self.model_invocable = false;
+        self
+    }
+
+    /// The same, which only the model may use.
+    #[must_use]
+    pub fn model_only(mut self) -> Self {
+        self.user_invocable = false;
+        self
+    }
+
+    /// The same, which can't be used, for `problem`.
+    #[must_use]
+    pub fn with_problem(mut self, problem: SkillProblem) -> Self {
+        self.problem = Some(problem);
+        self
+    }
+
+    /// Whether it can be used: whether nothing's wrong with it.
+    #[must_use]
+    pub fn usable(&self) -> bool {
+        self.problem.is_none()
+    }
+}
+
+/// Where a skill came from. Each that's on disk holds the skill's own
+/// folder.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "type", content = "value")]
+pub enum SkillSource {
+    /// The app's own, built into it. Its files are written, read-only, to a
+    /// folder of CAF's each time CAF starts, so the model can read them.
+    Embedded,
+    /// A folder of skills the app gave.
+    Folder(PathBuf),
+    /// The user's own, in `~/.agents/skills`.
+    Personal(PathBuf),
+    /// The chat's project's, in a `.agents/skills` folder in the chat's
+    /// folder or one above it, up to its repository's root: read only for a
+    /// chat that trusts its project
+    /// ([`OpenChat::trust_project`](crate::OpenChat::trust_project)).
+    Project(PathBuf),
+}
+
+/// Why a skill can't be used.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "type", content = "value")]
+pub enum SkillProblem {
+    /// Its name isn't one: 1 to 64 lowercase letters, digits and hyphens,
+    /// with no hyphen first, last or twice in a row.
+    BadName,
+    /// Its name isn't its folder's.
+    NameMismatch {
+        /// The folder's name.
+        folder: String,
+    },
+    /// It has no description.
+    NoDescription,
+    /// Its description is longer than
+    /// [`MOST_SKILL_DESCRIPTION`] characters.
+    DescriptionTooLong,
+    /// Its `SKILL.md` is bigger than [`MOST_SKILL_FILE`], or, embedded in
+    /// the app, it's bigger than [`MOST_EMBEDDED_SKILL`].
+    TooBig,
+    /// It asks for something CAF doesn't do, by this field of its
+    /// frontmatter, such as `allowed-tools`.
+    Unsupported(String),
+    /// It runs shell commands as it's loaded (`` !`cmd` ``, or a block
+    /// fenced with ```` ```! ````), which CAF doesn't.
+    ShellLines,
+    /// It takes its arguments by number (`$0`, `$ARGUMENTS[1]`), which CAF
+    /// doesn't split.
+    NumberedArguments,
+    /// Its frontmatter isn't YAML CAF can read: why.
+    BadFrontmatter(String),
+    /// Its `SKILL.md` couldn't be read: why.
+    Unreadable(String),
+    /// It's nowhere: named by [`SkillChoice::Only`] and found in no
+    /// source, or gone since it was listed.
+    Missing,
+}
+
+impl SkillProblem {
+    /// What's wrong, as words to follow "can't be used: ", such as "its
+    /// name isn't its folder's, `review`".
+    #[must_use]
+    pub fn words(&self) -> String {
+        todo!("CAF-27's build")
+    }
+}
+
+/// Which of the app's skills a chat may use
+/// ([`Tools::skills`](crate::Tools::skills)).
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "type", content = "value")]
+pub enum SkillChoice {
+    /// All of them: the default.
+    #[default]
+    All,
+    /// Only these, by name. One found in no source is listed as
+    /// [`Missing`](SkillProblem::Missing), and the chat opens all the same.
+    Only(Vec<String>),
+    /// None.
+    None,
+}
+
+impl SkillChoice {
+    /// Only the skills `names`, each once, in the order given.
+    #[must_use]
+    pub fn only<S: Into<String>>(names: impl IntoIterator<Item = S>) -> Self {
+        let mut only = Vec::new();
+        for name in names {
+            let name = name.into();
+            if !only.contains(&name) {
+                only.push(name);
+            }
+        }
+        Self::Only(only)
+    }
+}
+
+/// What loading a skill came to: the tools driver's answer, for the model
+/// or the user.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "type", content = "value")]
+pub enum SkillLoad {
+    /// It loaded.
+    Loaded {
+        /// What the agent is given: "Base directory for this skill:
+        /// <folder>", a blank line, and its body, with what it was given
+        /// put in.
+        text: String,
+    },
+    /// The chat has no skill of that name.
+    Unknown {
+        /// The name of the chat's skill most like it, if any is.
+        suggestion: Option<String>,
+    },
+    /// It's the chat's, but can't be used.
+    Unusable(SkillProblem),
+    /// Only the user may use it: the model asked.
+    UserOnly,
+    /// It was the chat's, but is gone from where it was found.
+    Gone,
+    /// Reading it failed: why.
+    Failed(String),
+}
+
+/// The listing of `skills` for the system prompt: "The following skills
+/// are available for use with the Skill tool:", a blank line, and a line
+/// "- name: description" for each the model may use and can be, in the
+/// order given. At most [`MOST_SKILL_LISTING`] bytes: past it,
+/// descriptions are left off from the end first, then skills, with
+/// "…and N more skills". `None` if no skill is listed.
+#[must_use]
+pub fn listing(skills: &[SkillInfo]) -> Option<String> {
+    let _ = skills;
+    todo!("CAF-27's build")
+}

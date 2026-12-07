@@ -98,7 +98,7 @@ fn sample(version: u32) -> Sample {
     match version {
         // The same values in each: what's added since is checked by
         // reading, and by the newest sample's shapes.
-        1..=9 => Sample {
+        1..=10 => Sample {
             header: from(header(version, 9)),
             before: before(),
             records: records(version),
@@ -416,6 +416,9 @@ fn records(version: u32) -> Vec<Vec<Entry<Pin, Notes>>> {
     if version >= 9 {
         first.extend(tools_changed().into_iter().map(change));
     }
+    if version >= 10 {
+        first.extend(skill_used().into_iter().map(change));
+    }
     let mut records = json!([
         first,
         [
@@ -439,7 +442,48 @@ fn records(version: u32) -> Vec<Vec<Entry<Pin, Notes>>> {
     if version >= 9 {
         records[1].as_array_mut().expect("a batch").push(given());
     }
+    if version >= 10 {
+        records[1]
+            .as_array_mut()
+            .expect("a batch")
+            .push(change(skill_ran()));
+    }
     from(records)
+}
+
+/// What version 10 added: the model using a skill, and the note that a
+/// chat's skills couldn't be read.
+fn skill_used() -> Vec<Value> {
+    let mut used = tool("Read", "Done", Value::Null);
+    used["title"] = json!("Use skill review");
+    used["origin"] = json!({ "type": "Caf", "value": { "type": "Skill" } });
+    used["action"] = json!({ "type": "UseSkill", "value": { "skill": "review" } });
+    used["input"] = json!({ "skill": "review", "args": "src/lib.rs" });
+    used["decision"] = json!({ "type": "NotAsked" });
+    vec![
+        json!({ "type": "ItemAdded", "value": {
+            "turn": 8,
+            "item": item(84, None, json!({ "type": "Tool", "value": used })),
+        }}),
+        json!({ "type": "ItemAdded", "value": {
+            "turn": 8,
+            "item": item(85, None, json!({ "type": "Note", "value": { "type": "SkillsUnread", "value": {
+                "why": "reading them took longer than 3 s",
+            }}})),
+        }}),
+    ]
+}
+
+/// And a message that ran a skill with `/review`, which failed as the
+/// skill had gone.
+fn skill_ran() -> Value {
+    let mut message = said("/review src/lib.rs");
+    message["skill"] = json!("review");
+    json!({ "type": "TurnAdded", "value": turn(11, json!({ "type": "User", "value": message }), json!({ "type": "Failed", "value": {
+        "reason": { "type": "SkillUnavailable", "value": { "skill": "review", "why": { "type": "Missing" } } },
+        "agent_said": null,
+        "remedy": { "type": "SendAgain" },
+    }}), vec![]) })
 }
 
 /// What version 9 added: the note that a chat's tools changed since its

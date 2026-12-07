@@ -1041,6 +1041,8 @@ impl<A: AppItem> ToolsDriver<A> {
                     self.answer(held.conn, &held.request, &held.answer);
                 }
             }
+            // CAF-27's build: the core asks for no skills yet.
+            ToolDirective::ReadSkills { .. } | ToolDirective::LoadSkill { .. } => {}
             // No other kind is given yet.
             _ => {}
         }

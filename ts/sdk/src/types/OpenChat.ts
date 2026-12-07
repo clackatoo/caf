@@ -64,4 +64,15 @@ settings: Array<SettingChoice>,
  * ([`RestoreChat::tools`](crate::save::RestoreChat::tools)).
  * Recordings made before it was added read as none.
  */
-tools: Tools, };
+tools: Tools, 
+/**
+ * Whether the chat trusts its project: whether its skills
+ * ([`Tools::skills`]) include the project's, from `.agents/skills` in
+ * its folder and those above it, up to its repository's root, if the
+ * app looks there. Those are anyone's who wrote to the project, so
+ * they're read only if the app says so. False (the default) leaves
+ * them out. Not saved: the host gives it again when it restores the
+ * chat ([`RestoreChat::trust_project`](crate::save::RestoreChat::trust_project)).
+ * Recordings made before it was added read as false.
+ */
+trust_project?: boolean, };

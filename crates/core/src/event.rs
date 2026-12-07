@@ -11,13 +11,16 @@ use crate::acp::Frame;
 use crate::agent::{InstallFailure, SpawnCommand};
 use crate::chat::{AppData, AppItem, NoAppData, NoAppItems, UserMessage};
 use crate::core::OpenChat;
-use crate::ids::{AgentName, CallId, ChatId, JobId, QuestionId, Shelf, Ticket, TurnId};
+use crate::ids::{
+    AgentName, CallId, ChatId, JobId, QuestionId, Shelf, SkillRequest, Ticket, TurnId,
+};
 use crate::install::{Platform, SignedInAs};
 use crate::limits::ProfileLimits;
 use crate::mcp::Key;
 use crate::question::Answer;
 use crate::save::{CannotRestore, Header, RestoreChat, Saved};
 use crate::settings::SettingChoice;
+use crate::skill::{SkillInfo, SkillLoad};
 use crate::time::Wall;
 use crate::tool::{AppToolSpec, Piece, ServedTool};
 use crate::usage::PriceTable;
@@ -34,8 +37,12 @@ use crate::usage::PriceTable;
 /// says of a shell's folder and a job's notice); version 7 with the app's
 /// own tools ([`ServedTool`], [`Serving::app_tools`], and a call's title,
 /// bad input and app item); version 8 with a stopped call's end
-/// ([`ToolEvent::Stopped`]).
-pub const RECORDING_VERSION: u32 = 9;
+/// ([`ToolEvent::Stopped`]); version 9 with what a chat's session was
+/// given of CAF's tools; version 10 with skills ([`Event::Skills`],
+/// [`ToolDirective::ReadSkills`](crate::directive::ToolDirective::ReadSkills),
+/// [`ToolDirective::LoadSkill`](crate::directive::ToolDirective::LoadSkill),
+/// and a message's skill).
+pub const RECORDING_VERSION: u32 = 10;
 
 /// Something that happened. `A` and `D` are the app's item and data
 /// types.
@@ -120,6 +127,14 @@ pub enum Event<A: AppItem = NoAppItems, D: AppData = NoAppData> {
         /// What happened.
         change: RelayChange,
     },
+    /// What came of reading a chat's skills, or loading one: the tools
+    /// driver's report.
+    Skills {
+        /// The chat.
+        chat: ChatId,
+        /// What happened.
+        event: SkillEvent,
+    },
 }
 
 /// How CAF's tools are served, for the agent's MCP server `caf`: a relay
@@ -174,6 +189,32 @@ pub enum RelayChange {
     /// The chat's bound connection closed: its calls are gone, and its
     /// tools stop working until a relay connects again.
     Lost,
+}
+
+/// What came of reading a chat's skills, or loading one of them.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "type", content = "value")]
+pub enum SkillEvent {
+    /// The chat's skills were read
+    /// ([`ToolDirective::ReadSkills`](crate::directive::ToolDirective::ReadSkills)):
+    /// what was found, in the order the model's to be told of them, those
+    /// that can't be used included; or why none could be read, in CAF's
+    /// own words. A read the core no longer waits for, as its session
+    /// opened without it, is ignored.
+    Read {
+        /// The skills, or why they couldn't be read.
+        skills: Result<Vec<SkillInfo>, String>,
+    },
+    /// One of the chat's skills was loaded, for the user
+    /// ([`ToolDirective::LoadSkill`](crate::directive::ToolDirective::LoadSkill)).
+    Loaded {
+        /// The request it answers.
+        request: SkillRequest,
+        /// What it came to.
+        load: SkillLoad,
+    },
 }
 
 /// What the host asked for.
