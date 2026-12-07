@@ -212,8 +212,8 @@ pub enum SkillProblem {
     /// It runs shell commands as it's loaded (`` !`cmd` ``, or a block
     /// fenced with ```` ```! ````), which CAF doesn't.
     ShellLines,
-    /// It takes its arguments by number (`$0`, `$ARGUMENTS[1]`), which CAF
-    /// doesn't split.
+    /// It takes its arguments by number (`$ARGUMENTS[N]`), which CAF
+    /// doesn't split. A bare `$N` isn't one: it's left as text.
     NumberedArguments,
     /// Its frontmatter isn't YAML CAF can read: why.
     BadFrontmatter(String),
@@ -256,9 +256,10 @@ impl SkillProblem {
             Self::ShellLines => {
                 "it runs shell commands as it's loaded, which CAF doesn't support".to_owned()
             }
-            Self::NumberedArguments => "it takes its arguments by number ($0, $ARGUMENTS[1]), \
-                 which CAF doesn't support"
-                .to_owned(),
+            Self::NumberedArguments => {
+                "it takes its arguments by number ($ARGUMENTS[N]), which CAF doesn't support"
+                    .to_owned()
+            }
             Self::BadFrontmatter(why) => format!("its frontmatter can't be read: {why}"),
             Self::Unreadable(why) => format!("its SKILL.md can't be read: {why}"),
             Self::Missing => "it can't be found".to_owned(),
@@ -472,7 +473,7 @@ mod tests {
             (SkillProblem::ShellLines, "it runs shell commands"),
             (
                 SkillProblem::NumberedArguments,
-                "it takes its arguments by number",
+                "it takes its arguments by number ($ARGUMENTS[N]), which CAF doesn't support",
             ),
             (
                 SkillProblem::BadFrontmatter("no name".to_owned()),
